@@ -1,0 +1,60 @@
+/**
+ * 30 Nov 2026: orders placed outside IK Checkout (GoKwik checkout, Shopify checkout) never went through /api/order, so
+ * the dashboard never saw them. Every cron run pulls the last 3 days of Shopify orders and adds the ones the orders
+ * table doesn't have yet. IK's own orders carry the ik-checkout tag (barter / partial ones are drafts), so those are skipped,
+ * and any order_id already stored is skipped too. GoKwik verifies COD itself, so imported COD orders count as
+ * confirmed (our 24 h "cod-unconfirmed" flag and WhatsApp confirm flow leave them alone).
+ */
+import { gql } from './shopify.orig.js';
+import { cleanPhone } from './util.js';
+
+const now = () => Math.floor(Date.now() / 1000);
+const Q = `query($q:String!){ orders(first:50, sortKey:CREATED_AT, reverse:true, query:$q){ nodes{
+  id legacyResourceId name statusPageUrl createdAt cancelledAt displayFinancialStatus sourceName tags paymentGatewayNames email phone
+  totalPriceSet{ shopMoney{ amount } }
+  customer{ phone firstName lastName }
+  shippingAddress{ firstName lastName phone city provinceCode zip }
+  customAttributes{ key value }
+  lineItems(first:30){ nodes{ title quantity variant{ legacyResourceId } originalUnitPriceSet{ shopMoney{ amount } } } }
+} } }`;
+
+export function sourceOf(o) {
+  const s = [o.sourceName, ...(o.tags || []), ...(o.paymentGatewayNames || []), ...(o.customAttributes || []).map((a) => `${a.key} ${a.value}`)].join(' ').toLowerCase();
+  return /gokwik|kwik/.test(s) ? 'gokwik' : 'shopify';
+}
+export function methodOf(o) {
+  const g = [...(o.paymentGatewayNames || []), ...(o.tags || [])].join(' ').toLowerCase();
+  if (/\bcod\b|cash/.test(g)) return 'cod';
+  return String(o.displayFinancialStatus || '').toUpperCase() === 'PAID' ? 'prepaid' : 'cod';
+}
+
+export async function importShopifyOrders(env, { days = 3 } = {}) {
+  if (!env.DB) return { skipped: true };
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const d = await gql(env, Q, { q: `created_at:>='${since}'` });
+  const list = d?.orders?.nodes || [];
+  const out = { seen: list.length, added: [] };
+  for (const o of list) {
+    const tags = (o.tags || []).map((t) => String(t).toLowerCase());
+    /* IK Checkout's own orders carry the ik-checkout tag (barter / partial ones are draft orders) */
+    if (o.cancelledAt || String(o.displayFinancialStatus).toUpperCase() === 'VOIDED' || o.sourceName === 'shopify_draft_order' || tags.includes('ik-checkout') || tags.some((t) => t.startsWith('barter'))) continue;
+    /* give a just-placed order a couple of minutes, so a checkout that writes its own row first always wins */
+    if (Date.parse(o.createdAt) > Date.now() - 2 * 60000) continue;
+    const id = String(o.legacyResourceId);
+    const have = await env.DB.prepare('SELECT 1 FROM orders WHERE order_id=? LIMIT 1').bind(id).first().catch(() => null);
+    if (have) continue;
+    const a = o.shippingAddress || {}, c = o.customer || {};
+    const phone = cleanPhone(String(a.phone || o.phone || c.phone || '')) || '';
+    const src = sourceOf(o), method = methodOf(o);
+    const lines = (o.lineItems?.nodes || []).map((l) => ({ id: l.variant?.legacyResourceId ? String(l.variant.legacyResourceId) : '', quantity: Number(l.quantity) || 1, item_price: Number(l.originalUnitPriceSet?.shopMoney?.amount) || 0, title: l.title }));
+    const at = Math.floor(Date.parse(o.createdAt) / 1000) || now();
+    const r = await env.DB.prepare(`INSERT INTO orders (idem, order_id, order_gid, order_name, status_url, method, total_paise, phone, email, first_name, last_name, city, state_code, pincode, source_url, contents_json, status, created_at, confirmed_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'placed', ?, ?) ON CONFLICT (idem) DO NOTHING`)
+      .bind('shop-' + id, id, o.id, o.name, o.statusPageUrl || '', method, Math.round((Number(o.totalPriceSet?.shopMoney?.amount) || 0) * 100), phone, o.email || '',
+        a.firstName || c.firstName || '', a.lastName || c.lastName || '', a.city || '', a.provinceCode || '', String(a.zip || '').replace(/\D/g, '').slice(0, 6), src, JSON.stringify(lines), at, now())
+      .run().catch((e) => { console.error('shopify import', o.name, e.message); return null; });
+    if (r) out.added.push(`${o.name} (${src}, ${method})`);
+  }
+  if (out.added.length) console.log('shopify import added', out.added.join(', '));
+  return out;
+}

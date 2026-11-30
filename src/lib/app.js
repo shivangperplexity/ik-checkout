@@ -751,8 +751,10 @@ export async function runCron(env0, via = 'vercel') {
   await env.DB.prepare('DELETE FROM leads WHERE updated_at<?').bind(now() - 30 * 86400).run();
   await env.DB.prepare('DELETE FROM rl WHERE hr<?').bind(Math.floor(Date.now() / 3600000) - 24).run();
   const payu = await payuSweep(env).catch((e) => ({ error: String(e.message || e) }));
+  /* GoKwik / Shopify-checkout orders into the dashboard (lib/shopify-import.js) */
+  const shopImport = await import('./shopify-import.js').then((m) => m.importShopifyOrders(env)).catch((e) => ({ error: String(e.message || e) }));
   const auto = await runAutomations(env);
-  return { flagged: results.length, payu, ...auto };
+  return { flagged: results.length, payu, shopImport, ...auto };
 }
 
 /** Build 060 (4 Nov 2026): PayU tells us about a UPI payment only through the shopper's page (the status poll or the
