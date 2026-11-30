@@ -32,6 +32,18 @@ async function gkGet(env, url) {
   if (!r.ok) throw new Error('GoKwik HTTP ' + r.status);
   return r.json();
 }
+/* the resume-checkout link: GoKwik's field name isn't documented, so take the first http(s) value under a url / link key */
+function findLink(o) {
+  if (!o || typeof o !== 'object') return '';
+  for (const [k, v] of Object.entries(o)) if (/url|link/i.test(k) && typeof v === 'string' && /^https?:\/\//.test(v) && !/image|img|cdn|\.(png|jpe?g|webp)/i.test(v)) return v;
+  return '';
+}
+/** Latest GoKwik dashboard cart for a phone (for the WhatsApp nudge: name, products, resume link). */
+export async function cartForPhone(env, phone) {
+  await ensure(env);
+  const r = await env.DB.prepare('SELECT data FROM gk_dash WHERE phone=? ORDER BY created_at DESC LIMIT 1').bind(phone).first().catch(() => null);
+  return r ? JSON.parse(r.data) : null;
+}
 async function ensure(env) {
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS gk_dash (id TEXT PRIMARY KEY, created_at TEXT, phone TEXT, data TEXT, fetched_at BIGINT)').run().catch(() => {});
 }
@@ -61,6 +73,7 @@ export async function syncAbandoned(env, { days = 2, max = 30 } = {}) {
       id, created_at: c.created_at, updated_at: c.updated_at, drop_stage: c.drop_stage || '', source: c.mkt_source || '', total: Number(c.total_price) || 0, discount: Number(c.total_discount) || 0,
       items: (c.items || []).map((i) => ({ title: String(i.title || ''), q: Number(i.quantity) || 1, p: Math.round((Number(i.price) || 0) / 100) })),
       phone: cleanPhone(String(d?.['Customer.phone'] || d?.['Address.phone'] || '')) || '', name: [d?.['Customer.firstname'], d?.['Customer.lastname']].filter(Boolean).join(' ').slice(0, 80),
+      link: findLink(d) || findLink(c),
       email: d?.['Customer.email'] || '', city: d?.['Address.city'] || '', state: d?.['Address.state'] || '', pincode: String(d?.['Address.pincode'] || '').slice(0, 6),
     };
     await env.DB.prepare('INSERT INTO gk_dash (id, created_at, phone, data, fetched_at) VALUES (?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET phone=EXCLUDED.phone, data=EXCLUDED.data, fetched_at=EXCLUDED.fetched_at')

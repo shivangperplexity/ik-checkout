@@ -1108,7 +1108,13 @@ const ACTIONS = {
     const name = String((l?.name || sess?.name || '').split(' ')[0] || 'there');
     const done = await env.DB.prepare("SELECT order_name FROM orders WHERE phone=? AND created_at>? AND status NOT IN ('pending_payment','failed') ORDER BY created_at DESC LIMIT 1").bind(phone, now() - 6 * 3600).first();
     if (done && !b.anyway) throw new Error(`This customer already ordered (${done.order_name}) in the last 6 hours`);
-    const r = await fireTrigger(env, 'abandoned_cart', { to: phone, vars: { name, items: 'your Ink Kulture cart', link: await cartLink(env, phone) }, force: true });
+    /* GoKwik carts: their own resume link, product names and the customer's name from the GoKwik dashboard pull */
+    const gk = await import('./gokwik-dash.js').then((m) => m.cartForPhone(env, phone)).catch(() => null);
+    let items = 'your Ink Kulture cart';
+    const its = gk?.items?.length ? gk.items.map((i) => (i.q > 1 ? i.q + ' x ' : '') + i.title.replace(/ - [\d.]+ ?×.*$/, '')) : JSON.parse(l?.cart_json || '[]').map((i) => i.title || i.name).filter(Boolean);
+    if (its.length) items = its.slice(0, 3).join(', ').slice(0, 120) + (its.length > 3 ? ' +' + (its.length - 3) + ' more' : '');
+    const nm = String((gk?.name || '').split(' ')[0] || '') || name;
+    const r = await fireTrigger(env, 'abandoned_cart', { to: phone, vars: { name: nm, items, link: gk?.link || await cartLink(env, phone) }, force: true });
     if (r.skipped) throw new Error(r.skipped === 'nowa' ? 'WhatsApp is not connected yet' : r.skipped === 'optout' ? 'This customer replied STOP to WhatsApp offers' : r.skipped === 'nophone' ? 'No phone' : 'Not sent: ' + r.skipped);
     if (!r.ok) throw new Error('WhatsApp refused it: ' + (r.error || 'see the message log'));
     if (l) await env.DB.prepare('UPDATE leads SET nudged_at=? WHERE phone=?').bind(now(), phone).run();
