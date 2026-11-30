@@ -753,6 +753,7 @@ export async function runCron(env0, via = 'vercel') {
   const payu = await payuSweep(env).catch((e) => ({ error: String(e.message || e) }));
   /* GoKwik / Shopify-checkout orders into the dashboard (lib/shopify-import.js) */
   const shopImport = await import('./shopify-import.js').then((m) => m.importShopifyOrders(env)).catch((e) => ({ error: String(e.message || e) }));
+  console.log('shopify import', JSON.stringify(shopImport));
   const auto = await runAutomations(env);
   return { flagged: results.length, payu, shopImport, ...auto };
 }

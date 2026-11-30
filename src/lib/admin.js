@@ -969,6 +969,11 @@ const ACTIONS = {
     const rows = (await env.DB.prepare("SELECT phone,name,pincode,cart_json,utm_json,step,updated_at,nudged_at FROM leads WHERE status='open' AND updated_at>? ORDER BY updated_at DESC LIMIT 200").bind(now() - 7 * 86400).all()).results;
     return { leads: rows.map((l) => ({ ...l, cart: JSON.parse(l.cart_json || '[]').length, updated_at: num(l.updated_at), nudged_at: num(l.nudged_at) || null })) };
   },
+  /* Pull GoKwik / Shopify-checkout orders now (the Orders page calls this on open; cron does it too). */
+  async import_shopify(env, b) {
+    const m = await import('./shopify-import.js');
+    return m.importShopifyOrders(env, { days: Math.min(Number(b && b.days) || 3, 14) });
+  },
   /* GoKwik abandoned carts (30 Nov 2026): raw webhook hits from gk_events + the leads they created, plus GoKwik checkout clicks. */
   async gk_abandoned(env, b) {
     const since = now() - (Number(b && b.days) || 30) * 86400;
