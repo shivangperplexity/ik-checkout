@@ -28,8 +28,9 @@ export async function readyOrders(env, { limit = 40 } = {}) {
       LEFT JOIN cancel_requests r ON r.order_id=o.order_id AND r.status='open'
       WHERE o.order_id IS NOT NULL AND s.order_id IS NULL AND r.id IS NULL AND o.shipped_at IS NULL
         AND o.created_at < ? AND o.created_at > ?
+        AND (COALESCE(o.source_url,'') NOT IN ('gokwik','shopify') OR o.created_at < ?) /* GoKwik/Shopify orders: wait 90 min so a cancel / refund lands first */
         AND ((o.method='prepaid' AND o.status='paid') OR (o.method='cod' AND o.status='placed' AND (COALESCE(o.advance_paise,0)>0 OR o.confirmed_at IS NOT NULL OR o.otp_at IS NOT NULL OR o.converted_at IS NOT NULL)))
-      ORDER BY o.created_at LIMIT ?`).bind(t - win, t - 10 * 86400, limit).all()).results;
+      ORDER BY o.created_at LIMIT ?`).bind(t - win, t - 10 * 86400, t - 90 * 60, limit).all()).results;
   if (!rows.length) return [];
   /* Shopify: still open, and not held by a tag */
   const { gql } = await import('./shopify.js');

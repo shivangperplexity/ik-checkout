@@ -48,9 +48,9 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
     const lines = (o.lineItems?.nodes || []).map((l) => ({ id: l.variant?.legacyResourceId ? String(l.variant.legacyResourceId) : '', quantity: Number(l.quantity) || 1, item_price: Number(l.originalUnitPriceSet?.shopMoney?.amount) || 0, title: l.title }));
     const at = Math.floor(Date.parse(o.createdAt) / 1000) || now();
     const r = await env.DB.prepare(`INSERT INTO orders (idem, order_id, order_gid, order_name, status_url, method, total_paise, phone, email, first_name, last_name, city, state_code, pincode, source_url, contents_json, status, created_at, confirmed_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'placed', ?, ?) ON CONFLICT (idem) DO NOTHING`)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?, ?) ON CONFLICT (idem) DO NOTHING`)
       .bind('shop-' + id, id, o.id, o.name, o.statusPageUrl || '', method, Math.round((Number(o.totalPriceSet?.shopMoney?.amount) || 0) * 100), phone, o.email || '',
-        a.firstName || c.firstName || '', a.lastName || c.lastName || '', a.city || '', a.provinceCode || '', String(a.zip || '').replace(/\D/g, '').slice(0, 6), src, JSON.stringify(lines), at, now())
+        a.firstName || c.firstName || '', a.lastName || c.lastName || '', a.city || '', a.provinceCode || '', String(a.zip || '').replace(/\D/g, '').slice(0, 6), src, JSON.stringify(lines), method === 'prepaid' ? 'paid' : 'placed', at, now())
       .run().catch((e) => { console.error('shopify import', o.name, e.message); return null; });
     if (r) out.added.push(`${o.name} (${src}, ${method})`);
   }
