@@ -969,6 +969,14 @@ const ACTIONS = {
     const rows = (await env.DB.prepare("SELECT phone,name,pincode,cart_json,utm_json,step,updated_at,nudged_at FROM leads WHERE status='open' AND updated_at>? ORDER BY updated_at DESC LIMIT 200").bind(now() - 7 * 86400).all()).results;
     return { leads: rows.map((l) => ({ ...l, cart: JSON.parse(l.cart_json || '[]').length, updated_at: num(l.updated_at), nudged_at: num(l.nudged_at) || null })) };
   },
+  /* GoKwik abandoned carts from the GoKwik dashboard API (lib/gokwik-dash.js) */
+  async gk_dash(env, b) {
+    const m = await import('./gokwik-dash.js');
+    let sync = null;
+    if (b && b.refresh) sync = await m.syncAbandoned(env, { days: Math.min(Number(b.days) || 2, 7), max: 40 }).catch((e) => ({ error: String(e.message || e) }));
+    return { sync, rows: await m.listAbandoned(env, { days: Number(b && b.days) || 7 }) };
+  },
+  async gk_cookies_set(env, b) { const m = await import('./gokwik-dash.js'); return m.setCookies(env, b && b.cookies); },
   /* Pull GoKwik / Shopify-checkout orders now (the Orders page calls this on open; cron does it too). */
   async import_shopify(env, b) {
     const m = await import('./shopify-import.js');
