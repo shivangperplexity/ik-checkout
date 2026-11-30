@@ -969,6 +969,26 @@ const ACTIONS = {
     const rows = (await env.DB.prepare("SELECT phone,name,pincode,cart_json,utm_json,step,updated_at,nudged_at FROM leads WHERE status='open' AND updated_at>? ORDER BY updated_at DESC LIMIT 200").bind(now() - 7 * 86400).all()).results;
     return { leads: rows.map((l) => ({ ...l, cart: JSON.parse(l.cart_json || '[]').length, updated_at: num(l.updated_at), nudged_at: num(l.nudged_at) || null })) };
   },
+  /* GoKwik abandoned carts (30 Nov 2026): raw webhook hits from gk_events + the leads they created, plus GoKwik checkout clicks. */
+  async gk_abandoned(env, b) {
+    const since = now() - (Number(b && b.days) || 30) * 86400;
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS gk_events (id SERIAL PRIMARY KEY, at BIGINT, phone TEXT, body TEXT)').run().catch(() => {});
+    const ev = (await env.DB.prepare('SELECT id,at,phone,body FROM gk_events WHERE at>? ORDER BY id DESC LIMIT 300').bind(since).all()).results || [];
+    const pick = (o, ks) => { for (const k of ks) { const v = k.split('.').reduce((a, p) => (a == null ? a : a[p]), o); if (v != null && v !== '') return v; } return ''; };
+    const rows = ev.map((r) => {
+      let j = {}; try { j = JSON.parse(r.body || '{}'); } catch { j = {}; }
+      const d = j.data || j.payload || j.cart || j;
+      const items = pick(d, ['line_items', 'items', 'cart.items', 'cart.line_items', 'products']) || [];
+      const list = (Array.isArray(items) ? items : []).map((x) => String(x.title || x.name || x.product_title || '').slice(0, 60) + (Number(x.quantity || x.qty || 1) > 1 ? ' ×' + Number(x.quantity || x.qty) : '')).filter(Boolean);
+      const total = Number(pick(d, ['total_price', 'cart_total', 'total', 'amount', 'cart.total_price', 'order_total'])) || 0;
+      return { id: r.id, at: num(r.at), phone: r.phone || '', name: String(pick(d, ['name', 'customer.name', 'customer.first_name', 'first_name', 'shipping_address.first_name']) || '').slice(0, 60),
+        pincode: String(pick(d, ['pincode', 'zip', 'shipping_address.zip', 'shipping_address.pincode', 'address.pincode']) || '').slice(0, 6),
+        items: list, total: total > 100000 ? Math.round(total / 100) : total, event: String(pick(d, ['event', 'event_type', 'type', 'status']) || j.event || j.type || '').slice(0, 40), raw: String(r.body || '').slice(0, 1500) };
+    });
+    const ordered = rows.length ? (await env.DB.prepare("SELECT phone FROM leads WHERE step='gokwik' AND status='ordered'").all()).results.map((x) => x.phone) : [];
+    const clicks = (await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE method='GoKwik' AND last_seen>?").bind(since).first().catch(() => null)) || {};
+    return { rows: rows.map((r) => ({ ...r, ordered: ordered.includes(r.phone) })), clicks: num(clicks.n), days: Number(b && b.days) || 30 };
+  },
   /* Manual nudge from the Abandoned or Live tab. Works even when automatic nudges are switched off. */
   /** Abandoned checkouts whose reminder never reached them (failed / not sent), no order since: send one template.
       { dry, steps: [...], limit, template, days }. Newest first. Marketing STOP opt-outs are skipped by fireTrigger. */
