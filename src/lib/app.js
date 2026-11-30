@@ -99,6 +99,7 @@ async function handleGokwik(req, env) {
   if ((u.searchParams.get('k') || '') !== (env.GK_WEBHOOK_KEY || GK_KEY)) return json({ ok: false }, 401);
   const raw = await req.text(); let b = {}; try { b = JSON.parse(raw); } catch { b = {}; }
   const d = b.data || b.payload || b.cart || b;
+  console.log('gokwik webhook', raw.length, raw.slice(0, 300));
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS gk_events (id SERIAL PRIMARY KEY, at BIGINT, phone TEXT, body TEXT)').run().catch(() => {});
   const phone = cleanPhone(String(gkPick(d, ['phone', 'phone_number', 'mobile', 'customer.phone', 'customer.phone_number', 'customer.mobile', 'shipping_address.phone', 'billing_address.phone', 'address.phone'])));
   await env.DB.prepare('INSERT INTO gk_events (at, phone, body) VALUES (?,?,?)').bind(now(), phone || '', raw.slice(0, 20000)).run().catch(() => {});
