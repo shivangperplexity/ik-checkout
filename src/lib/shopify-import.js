@@ -12,7 +12,6 @@ const now = () => Math.floor(Date.now() / 1000);
 const Q = `query($q:String!){ orders(first:50, sortKey:CREATED_AT, reverse:true, query:$q){ nodes{
   id legacyResourceId name statusPageUrl createdAt cancelledAt displayFinancialStatus sourceName tags paymentGatewayNames email phone
   totalPriceSet{ shopMoney{ amount } }
-  customer{ phone firstName lastName }
   shippingAddress{ firstName lastName phone city provinceCode zip }
   customAttributes{ key value }
   lineItems(first:30){ nodes{ title quantity variant{ legacyResourceId } originalUnitPriceSet{ shopMoney{ amount } } } }
@@ -43,7 +42,7 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
     const id = String(o.legacyResourceId);
     const have = await env.DB.prepare('SELECT 1 FROM orders WHERE order_id=? LIMIT 1').bind(id).first().catch(() => null);
     if (have) continue;
-    const a = o.shippingAddress || {}, c = o.customer || {};
+    const a = o.shippingAddress || {}, c = {}; /* no customer{} field: the app has no read_customers scope */
     const phone = cleanPhone(String(a.phone || o.phone || c.phone || '')) || '';
     const src = sourceOf(o), method = methodOf(o);
     const lines = (o.lineItems?.nodes || []).map((l) => ({ id: l.variant?.legacyResourceId ? String(l.variant.legacyResourceId) : '', quantity: Number(l.quantity) || 1, item_price: Number(l.originalUnitPriceSet?.shopMoney?.amount) || 0, title: l.title }));
