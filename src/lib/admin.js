@@ -970,6 +970,26 @@ const ACTIONS = {
     return { leads: rows.map((l) => ({ ...l, cart: JSON.parse(l.cart_json || '[]').length, updated_at: num(l.updated_at), nudged_at: num(l.nudged_at) || null })) };
   },
   /* GoKwik abandoned carts from the GoKwik dashboard API (lib/gokwik-dash.js) */
+  /** One button: fetch GoKwik abandoned carts, then nudge every cart phone never sent an abandoned-cart message
+   *  (not ordered since). b.days (1-7), at most 60 sends per click. */
+  async gk_nudge_all(env, b) {
+    const m = await import('./gokwik-dash.js');
+    const days = Math.min(Number(b && b.days) || 3, 7);
+    const sync = await m.syncAbandoned(env, { days, max: 40 }).catch((e) => ({ error: String(e.message || e) }));
+    const rows = await m.listAbandoned(env, { days });
+    const out = { sync, sent: [], skipped: 0, failed: [] };
+    const seen = new Set();
+    for (const r of rows) {
+      const p = String(r.phone || '');
+      if (!p || r.ordered || seen.has(p)) { out.skipped++; continue; }
+      seen.add(p);
+      const was = await env.DB.prepare("SELECT 1 FROM messages WHERE phone=? AND trigger IN ('abandoned_cart','abandoned_blast') AND direction='out' AND COALESCE(status,'') NOT IN ('failed','skipped') LIMIT 1").bind(p).first().catch(() => null);
+      if (was) { out.skipped++; continue; }
+      if (out.sent.length >= 60) break;
+      try { await ACTIONS.nudge(env, { phone: p }); out.sent.push(p); } catch (e) { out.failed.push(`${p}: ${String(e.message || e).slice(0, 80)}`); }
+    }
+    return { ok: true, ...out };
+  },
   async gk_dash(env, b) {
     const m = await import('./gokwik-dash.js');
     let sync = null;
