@@ -983,6 +983,14 @@ const ACTIONS = {
     return m.importShopifyOrders(env, { days: Math.min(Number(b && b.days) || 3, 14) });
   },
   /* GoKwik abandoned carts (30 Nov 2026): raw webhook hits from gk_events + the leads they created, plus GoKwik checkout clicks. */
+  /** Read-only GET on the GoKwik dashboard API (path under api.gokwik.co), trimmed. For finding fields like the RTO risk. */
+  async gk_get(env, b) {
+    const p = String(b.path || '');
+    if (!/^\/v\d\/api\/dashboard\/[\w\-\/?=&.%:,]+$/.test(p)) throw new Error('path must start with /vN/api/dashboard/');
+    const { gkGet } = await import('./gokwik-dash.js');
+    const j = await gkGet(env, 'https://api.gokwik.co' + p).catch((e) => ({ err: String(e.message || e) }));
+    return { ok: true, j: JSON.stringify(j).slice(0, Number(b.max) || 6000) };
+  },
   async gk_abandoned(env, b) {
     const since = now() - (Number(b && b.days) || 30) * 86400;
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS gk_events (id SERIAL PRIMARY KEY, at BIGINT, phone TEXT, body TEXT)').run().catch(() => {});

@@ -22,7 +22,7 @@ export async function setCookies(env, cookies) {
   await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('gk_cookies', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify(c)).run();
   return { ok: true };
 }
-async function gkGet(env, url) {
+export async function gkGet(env, url) {
   const cookie = await cookiesOf(env);
   if (!cookie) throw new Error('No GoKwik cookies saved yet');
   const r = await fetch(url, { headers: {
