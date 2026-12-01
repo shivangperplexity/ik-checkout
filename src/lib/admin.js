@@ -3263,15 +3263,19 @@ export async function runAutomations(env) {
   const istMin = (() => { const d = new Date((t + 19800) * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
   /* marketing nudge: 9 am - 10 pm IST only; a cart left at night is nudged in the morning (6 h look-back) */
   if (triggerConfig(env, 'abandoned_cart').enabled && istMin >= 9 * 60 && istMin < 22 * 60) {
-    /* 20 minutes after the shopper went quiet (the cron runs every 5 minutes). */
-    const rows = (await env.DB.prepare("SELECT * FROM leads WHERE status='open' AND nudged_at IS NULL AND updated_at<? AND updated_at>? LIMIT 30").bind(t - 20 * 60, t - 6 * 3600).all()).results;
+    /* 1 Dec 2026: only carts from the GoKwik dashboard fetch (step 'gokwik'), 10 minutes after the cart was left
+       (the cron runs every 5 minutes). Skipped when the phone has ordered since. */
+    const rows = (await env.DB.prepare("SELECT * FROM leads WHERE step='gokwik' AND status='open' AND nudged_at IS NULL AND updated_at<? AND updated_at>? LIMIT 30").bind(t - 10 * 60, t - 6 * 3600).all()).results;
     const { guessGender } = await import('./gender.js');
     for (const l of rows) {
       await env.DB.prepare('UPDATE leads SET nudged_at=? WHERE phone=?').bind(t, l.phone).run();
+      const done = await env.DB.prepare("SELECT 1 FROM orders WHERE phone=? AND created_at>? AND status NOT IN ('pending_payment','failed') LIMIT 1").bind(l.phone, Number(l.updated_at) - 3600).first().catch(() => null);
+      if (done) { await env.DB.prepare("UPDATE leads SET status='ordered' WHERE phone=?").bind(l.phone).run(); continue; }
+      const gk = await import('./gokwik-dash.js').then((m) => m.cartForPhone(env, l.phone)).catch(() => null);
       /* "jaise woh chhod ke gayi / gaya": wording by the name's likely gender, neutral when unsure */
       const g = guessGender(l.name);
       const template = g === 'm' ? 'checkout_reminder_ex_m_offer' : g === 'f' ? 'checkout_reminder_ex_f_offer' : 'checkout_reminder_ex_offer';
-      await fireTrigger(env, 'abandoned_cart', { to: l.phone, template, vars: { name: l.name?.split(' ')[0] || 'there', items: 'your Ink Kulture cart', link: await cartLink(env, l.phone) } });
+      await fireTrigger(env, 'abandoned_cart', { to: l.phone, template, vars: { name: String((gk?.name || l.name || '').split(' ')[0] || 'there'), items: 'your Ink Kulture cart', link: gk?.link || await cartLink(env, l.phone) } });
       out.nudged++;
     }
   }
