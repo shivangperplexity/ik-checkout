@@ -104,3 +104,31 @@ export async function listAbandoned(env, { days = 7 } = {}) {
   }
   return rows.map((r) => ({ ...r, ordered: ordered.has(r.phone) }));
 }
+
+/* 1 Dec 2026: GoKwik's RTO risk per order (dashboard "orders/all": rto_risk_flag High / Medium / Low / Control,
+   rto_score, rto_reason), matched to our orders by moid = Shopify order id. Rule (owner): a High risk COD order
+   is not shipped; partial COD (advance paid) and prepaid orders ship whatever the risk. */
+export const isHighRisk = (o) => /high/i.test(String(o?.gk_risk || '')) && String(o?.method) === 'cod' && !(Number(o?.advance_paise) > 0) && !o?.converted_at;
+export async function ensureRiskCols(env) {
+  for (const c of ['gk_risk TEXT', 'gk_score REAL', 'gk_reason TEXT']) await env.DB.prepare(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS ${c}`).run().catch(() => {});
+}
+export async function syncRisk(env, { days = 2 } = {}) {
+  await ensureRiskCols(env);
+  const end = istDate(Date.now()), start = istDate(Date.now() - (days - 1) * 86400000);
+  let seen = 0, set = 0, high = [];
+  for (let page = 1; page <= 10; page++) {
+    const j = await gkGet(env, `https://api.gokwik.co/v3/api/dashboard/orders/all?page=${page}&pageSize=50&sortKey=created_at&sortOrder=-1&start_dt=${start}&end_dt=${end}&is_multi_platform=false&mode=live`);
+    const arr = j?.data?.orders || j?.data?.response || [];
+    for (const o of arr) {
+      seen++;
+      const moid = String(o.moid || ''); if (!moid) continue;
+      const flag = String(o.rto_risk_flag || '').trim();
+      const r = await env.DB.prepare('UPDATE orders SET gk_risk=?, gk_score=?, gk_reason=? WHERE order_id=? AND COALESCE(gk_risk,\'\')<>?')
+        .bind(flag, Number(o.rto_score) || 0, String(o.rto_reason || '').slice(0, 200), moid, flag).run().catch(() => null);
+      if (r?.meta?.changes || r?.changes) set++;
+      if (/high/i.test(flag)) high.push(String(o.order_name || moid));
+    }
+    if (arr.length < 50) break;
+  }
+  return { seen, set, high };
+}

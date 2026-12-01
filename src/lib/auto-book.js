@@ -29,6 +29,7 @@ export async function readyOrders(env, { limit = 40 } = {}) {
       WHERE o.order_id IS NOT NULL AND s.order_id IS NULL AND r.id IS NULL AND o.shipped_at IS NULL
         AND o.created_at < ? AND o.created_at > ?
         AND (COALESCE(o.source_url,'') NOT IN ('gokwik','shopify') OR o.created_at < ?) /* GoKwik/Shopify orders: wait 90 min so a cancel / refund lands first */
+        AND NOT (o.method='cod' AND COALESCE(o.advance_paise,0)=0 AND o.converted_at IS NULL AND COALESCE(o.gk_risk,'') ILIKE '%high%') /* GoKwik RTO risk High: hold */
         AND ((o.method='prepaid' AND o.status='paid') OR (o.method='cod' AND o.status='placed' AND (COALESCE(o.advance_paise,0)>0 OR o.confirmed_at IS NOT NULL OR o.otp_at IS NOT NULL OR o.converted_at IS NOT NULL)))
       ORDER BY o.created_at LIMIT ?`).bind(t - win, t - 10 * 86400, t - 90 * 60, limit).all()).results;
   if (!rows.length) return [];

@@ -759,6 +759,8 @@ export async function runCron(env0, via = 'vercel') {
   console.log('shopify import', JSON.stringify(shopImport));
   const gkDash = await import('./gokwik-dash.js').then((m) => m.syncAbandoned(env, { days: 1, max: 15 })).catch((e) => ({ error: String(e.message || e) }));
   console.log('gokwik dash', JSON.stringify(gkDash));
+  const gkRisk = await import('./gokwik-dash.js').then((m) => m.syncRisk(env, { days: 2 })).catch((e) => ({ error: String(e.message || e) }));
+  console.log('gokwik risk', JSON.stringify(gkRisk));
   const auto = await runAutomations(env);
   return { flagged: results.length, payu, shopImport, ...auto };
 }
