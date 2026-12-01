@@ -11,7 +11,7 @@ import { cleanPhone } from './util.js';
 const now = () => Math.floor(Date.now() / 1000);
 const Q = `query($q:String!){ orders(first:50, sortKey:CREATED_AT, reverse:true, query:$q){ nodes{
   id legacyResourceId name statusPageUrl createdAt cancelledAt displayFinancialStatus sourceName tags paymentGatewayNames email phone
-  totalPriceSet{ shopMoney{ amount } }
+  totalPriceSet{ shopMoney{ amount } } totalReceivedSet{ shopMoney{ amount } } totalOutstandingSet{ shopMoney{ amount } }
   shippingAddress{ firstName lastName phone city provinceCode zip }
   customAttributes{ key value }
   lineItems(first:30){ nodes{ title quantity variant{ legacyResourceId } originalUnitPriceSet{ shopMoney{ amount } } } }
@@ -40,8 +40,14 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
     /* give a just-placed order a couple of minutes, so a checkout that writes its own row first always wins */
     if (Date.parse(o.createdAt) > Date.now() - 2 * 60000) continue;
     const id = String(o.legacyResourceId);
-    const have = await env.DB.prepare('SELECT 1 FROM orders WHERE order_id=? LIMIT 1').bind(id).first().catch(() => null);
-    if (have) continue;
+    /* 1 Dec 2026: GoKwik partial COD (e.g. #2810): what was paid online is the advance, so COD due = outstanding only */
+    const paidNow = Math.round((Number(o.totalReceivedSet?.shopMoney?.amount) || 0) * 100);
+    const partial = String(o.displayFinancialStatus || '').toUpperCase() === 'PARTIALLY_PAID' && paidNow > 0;
+    const have = await env.DB.prepare('SELECT advance_paise FROM orders WHERE order_id=? LIMIT 1').bind(id).first().catch(() => null);
+    if (have) {
+      if (partial && Number(have.advance_paise || 0) !== paidNow) await env.DB.prepare("UPDATE orders SET advance_paise=?, method='cod' WHERE order_id=?").bind(paidNow, id).run().catch(() => {});
+      continue;
+    }
     const a = o.shippingAddress || {}, c = {}; /* no customer{} field: the app has no read_customers scope */
     const phone = cleanPhone(String(a.phone || o.phone || c.phone || '')) || '';
     const src = sourceOf(o), method = methodOf(o);
@@ -52,6 +58,7 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
       .bind('shop-' + id, id, o.id, o.name, o.statusPageUrl || '', method, Math.round((Number(o.totalPriceSet?.shopMoney?.amount) || 0) * 100), phone, o.email || '',
         a.firstName || c.firstName || '', a.lastName || c.lastName || '', a.city || '', a.provinceCode || '', String(a.zip || '').replace(/\D/g, '').slice(0, 6), src, JSON.stringify(lines), method === 'prepaid' ? 'paid' : 'placed', at, now())
       .run().catch((e) => { console.error('shopify import', o.name, e.message); return null; });
+    if (r && partial) await env.DB.prepare('UPDATE orders SET advance_paise=? WHERE order_id=?').bind(paidNow, id).run().catch(() => {});
     if (r) out.added.push(`${o.name} (${src}, ${method})`);
   }
   if (out.added.length) console.log('shopify import added', out.added.join(', '));
