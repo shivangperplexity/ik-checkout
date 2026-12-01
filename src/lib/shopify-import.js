@@ -7,12 +7,13 @@
  */
 import { gql } from './shopify.orig.js';
 import { cleanPhone } from './util.js';
+import { fireTrigger } from './whatsapp.js';
 
 const now = () => Math.floor(Date.now() / 1000);
 const Q = `query($q:String!){ orders(first:50, sortKey:CREATED_AT, reverse:true, query:$q){ nodes{
   id legacyResourceId name statusPageUrl createdAt cancelledAt displayFinancialStatus sourceName tags paymentGatewayNames email phone
   totalPriceSet{ shopMoney{ amount } } totalReceivedSet{ shopMoney{ amount } } totalOutstandingSet{ shopMoney{ amount } }
-  shippingAddress{ firstName lastName phone city provinceCode zip }
+  shippingAddress{ firstName lastName phone address1 address2 city province provinceCode zip }
   customAttributes{ key value }
   lineItems(first:30){ nodes{ title quantity variant{ legacyResourceId } originalUnitPriceSet{ shopMoney{ amount } } } }
 } } }`;
@@ -46,6 +47,7 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
     const have = await env.DB.prepare('SELECT advance_paise FROM orders WHERE order_id=? LIMIT 1').bind(id).first().catch(() => null);
     if (have) {
       if (partial && Number(have.advance_paise || 0) !== paidNow) await env.DB.prepare("UPDATE orders SET advance_paise=?, method='cod' WHERE order_id=?").bind(paidNow, id).run().catch(() => {});
+      await notifyOnce(env, o, { partial, paidNow }).catch((e) => console.error('import notify', o.name, e.message));
       continue;
     }
     const a = o.shippingAddress || {}, c = {}; /* no customer{} field: the app has no read_customers scope */
@@ -59,8 +61,28 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
         a.firstName || c.firstName || '', a.lastName || c.lastName || '', a.city || '', a.provinceCode || '', String(a.zip || '').replace(/\D/g, '').slice(0, 6), src, JSON.stringify(lines), method === 'prepaid' ? 'paid' : 'placed', at, now())
       .run().catch((e) => { console.error('shopify import', o.name, e.message); return null; });
     if (r && partial) await env.DB.prepare('UPDATE orders SET advance_paise=? WHERE order_id=?').bind(paidNow, id).run().catch(() => {});
+    if (r) await notifyOnce(env, o, { partial, paidNow }).catch((e) => console.error('import notify', o.name, e.message));
     if (r) out.added.push(`${o.name} (${src}, ${method})`);
   }
   if (out.added.length) console.log('shopify import added', out.added.join(', '));
   return out;
+}
+
+/** 1 Dec 2026: GoKwik / Shopify-checkout orders got no WhatsApp. Send the matching one once (orders from the last 3 h):
+ * prepaid -> payment received, partial COD -> advance received, COD -> order placed (check address). */
+const rs = (p) => String(Math.round(p / 100));
+async function notifyOnce(env, o, { partial, paidNow }) {
+  if (Date.parse(o.createdAt) < Date.now() - 3 * 3600000) return;
+  const sent = await env.DB.prepare("SELECT 1 FROM messages WHERE order_name=? AND direction='out' AND trigger IN ('cod_placed','cod_confirm','prepaid_paid','partial_paid') LIMIT 1").bind(o.name).first().catch(() => null);
+  if (sent) return;
+  const a = o.shippingAddress || {};
+  const phone = cleanPhone(String(a.phone || o.phone || '')) || '';
+  if (!phone) return;
+  const total = Math.round((Number(o.totalPriceSet?.shopMoney?.amount) || 0) * 100);
+  const base = { name: a.firstName || 'there', order: o.name };
+  const ids = { to: phone, orderId: String(o.legacyResourceId), orderName: o.name };
+  const fin = String(o.displayFinancialStatus || '').toUpperCase();
+  if (partial) return fireTrigger(env, 'partial_paid', { ...ids, vars: { ...base, total: rs(paidNow), balance: rs(Math.max(0, total - paidNow)) } });
+  if (fin === 'PAID' && methodOf(o) === 'prepaid') return fireTrigger(env, 'prepaid_paid', { ...ids, vars: { ...base, total: rs(total), edd: '4-7 days' } });
+  return fireTrigger(env, 'cod_placed', { ...ids, vars: { ...base, total: rs(total), edd: '4-7 days', address: [a.address1, a.address2, a.city, a.province, a.zip].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + phone } });
 }
