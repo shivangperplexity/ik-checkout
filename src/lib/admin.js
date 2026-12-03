@@ -997,6 +997,12 @@ const ACTIONS = {
     return { sync, rows: await m.listAbandoned(env, { days: Number(b && b.days) || 7 }) };
   },
   async gk_cookies_set(env, b) { const m = await import('./gokwik-dash.js'); return m.setCookies(env, b && b.cookies); },
+  /** Send Meta a CAPI Purchase (with customer data) for imported GoKwik orders; b.days re-imports first to pick up IP / browser. */
+  async gk_capi_sweep(env, b) {
+    const m = await import('./shopify-import.js');
+    const imp = b && b.days ? await m.importShopifyOrders(env, { days: Math.min(Number(b.days) || 3, 7) }) : null;
+    return { ok: true, imp: imp && { seen: imp.seen, added: imp.added?.length }, ...(await m.gkCapiSweep(env, { max: Math.min(Number(b && b.max) || 40, 150) })) };
+  },
   /* Pull GoKwik / Shopify-checkout orders now (the Orders page calls this on open; cron does it too). */
   async import_shopify(env, b) {
     const m = await import('./shopify-import.js');
