@@ -189,7 +189,7 @@ function orderOut(o, all) {
     id: o.order_id, name: o.order_name, txnid: o.txnid, method: o.method, status: o.status, total: num(o.total_paise) / 100, phone: o.phone, customer: `${o.first_name || ''} ${o.last_name || ''}`.trim(),
     city: o.city, pincode: o.pincode, state: o.state_code, created_at: num(o.created_at), confirmed_at: num(o.confirmed_at) || null, shipped_at: num(o.shipped_at) || null, packed_at: num(o.packed_at) || null, tracking: o.tracking || '',
     risk: r.score, level: r.level,
-    advance: num(o.advance_paise) / 100, cod_due: codDue(o) / 100,
+    advance: num(o.advance_paise) / 100, cod_due: codDue(o) / 100, gk_risk: String(o.gk_risk || '').trim(), gk_reason: o.gk_reason || '',
     /* pay-online offer: paid (converted, with what they paid), or open until convert_expires_at */
     converted: !!o.converted_at, paid_online: o.converted_at ? num(o.paid_paise) / 100 : 0, marked_prepaid: /^manual/.test(String(o.convert_txnid || '')),
     collab: isCollab(o.source_url), otp: !!o.otp_at,
