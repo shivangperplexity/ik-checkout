@@ -2638,6 +2638,20 @@ const ACTIONS = {
   /* Delivered COD parcels one by one (AWB, delivery day, cash due), for matching against a courier's payout file */
   async cod_delivered(env, b) { const R = await import('./remittance.js'); const IST2 = 19800; return { ok: true, rows: (await R.deliveredCod(env, { days: Math.min(180, Number(b?.days) || 30) })).filter((r) => !b?.provider || r.provider === b.provider).map((r) => ({ ...r, day: new Date((r.delivered_at + IST2) * 1000).toISOString().slice(0, 16) })) }; },
   async cod_remittance(env, b) { const R = await import('./remittance.js'); return { ok: true, ...(await R.remittance(await withSettingsFresh(env), { days: Math.min(180, Math.max(7, Number(b?.days) || 60)) })) }; },
+  /** Shiprocket wallet passbook (read-only), compact rows + totals by charge type. */
+  async sr_statement(env, b) {
+    const { srGetUrl } = await import('./shiprocket.js'); const f = await withSettingsFresh(env);
+    const from = String(b?.from || new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)), to = String(b?.to || new Date().toISOString().slice(0, 10));
+    const rows = [];
+    for (let page = 1; page <= 10; page++) {
+      const r = await srGetUrl(f, `https://apiv2.shiprocket.in/v1/external/account/details/statement?per_page=100&page=${page}&from=${from}&to=${to}`);
+      const d = r.body?.data; if (!Array.isArray(d) || !d.length) break;
+      rows.push(...d.filter((x) => x.created_at).map((x) => ({ at: x.created_at, awb: x.awb_code, ch: x.charge || x.action, desc: String(x.description || '').slice(0, 60), dr: Number(x.debit_amount) || 0, cr: Number(x.credit_amount) || 0 })));
+      if (d.length < 100) break;
+    }
+    const by = {}; for (const x of rows) { const k = x.ch || x.desc; (by[k] ||= { n: 0, dr: 0, cr: 0 }); by[k].n++; by[k].dr += x.dr; by[k].cr += x.cr; }
+    return { ok: true, from, to, n: rows.length, by, rows: b?.rows ? rows.slice(0, Number(b.rows)) : undefined };
+  },
   /** Finds Shiprocket's COD remittance endpoint: tries read-only GETs and reports status + top-level keys only. */
   async sr_remit_probe(env, b) {
     const { srGetUrl } = await import('./shiprocket.js'); const f = await withSettingsFresh(env);
