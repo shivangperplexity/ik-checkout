@@ -1375,6 +1375,7 @@ const ACTIONS = {
       sh.sp_dash_token = tok;
     }
     if (b.sp_ndr_auto !== undefined) sh.sp_ndr_auto = !!b.sp_ndr_auto;
+    if (b.auto_book !== undefined) sh.auto_book = { ...(sh.auto_book || {}), on: !!b.auto_book };
     if (b.sr_remit_path !== undefined) sh.sr_remit_path = /^v1\/[\w/.-]+$/.test(String(b.sr_remit_path)) ? String(b.sr_remit_path) : '';
     if (b.shipprime_prefer !== undefined) sh.shipprime_prefer = String(b.shipprime_prefer).toUpperCase().split(/[|,\s]+/).filter((c) => SP_COURIERS.includes(c)).join('|');
     if (b.ship_default !== undefined) sh.ship_default = b.ship_default === 'shipprime' ? 'shipprime' : 'shiprocket';
