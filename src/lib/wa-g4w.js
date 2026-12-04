@@ -153,6 +153,14 @@ export async function processInbound(env0, msgs) {
     }
     /* a parcel waiting after a failed delivery: the customer decides re-attempt / return right here */
     if (action === 'REATTEMPT' || action === 'RETURN') { const { ndrReply } = await import('./wa-ndr.js'); if (!(await ndrReply(env, m.from, action))) await sendText(env, '91' + m.from, 'There is no parcel waiting for a re-attempt on this number right now. Reply with your order number if you need help.'); continue; }
+    /* an explicit "cancel" (not a bare "no"): cancel the newest open order if it is not packed yet (lib/cancel-self.js) */
+    if (action === 'CANCEL' && /cancel/i.test(m.text)) {
+      try {
+        const cs = await import('./cancel-self.js');
+        const open = await cs.latestOpenOrder(env, m.from);
+        if (open) { await cs.selfCancel(env, open, 'whatsapp'); continue; }
+      } catch (e) { console.error('self-cancel', e.message); }
+    }
     const row = await resolveOrder(env, m.from);
     if (!row || row.method !== 'cod') continue;
     let result;

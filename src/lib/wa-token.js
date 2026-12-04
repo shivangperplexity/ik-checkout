@@ -52,5 +52,7 @@ export async function verifyAddr(env, orderId, sig) {
 export async function addrLink(env, orderId) {
   const sig = await signAddr(env, orderId);
   if (!sig || !base(env)) return '';
-  return `${base(env)}/api/wa/addr?o=${orderId}&s=${sig}`;
+  /* Build 090: the store page (inkkulture.in/pages/my-order) is the edit / cancel screen; it calls /api/my-order */
+  const store = String(env.STORE_URL || 'https://inkkulture.in').replace(/\/$/, '');
+  return `${store}/pages/my-order?o=${orderId}&s=${sig}`;
 }

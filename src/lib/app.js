@@ -650,6 +650,7 @@ export async function handle(req, env0, ctx) {
     if (path === '/api/shipprime/webhook' && req.method === 'POST') { const { handleSpWebhook } = await import('./shipprime.js'); return await handleSpWebhook(req, env); }
     /* GoKwik's server has no Origin header: handled before the storefront origin check (key in ?k= instead) */
     if (path === '/api/gokwik/webhook' && req.method === 'POST') return await handleGokwik(req, env);
+    if (path === '/api/my-order') { const { handleMyOrder } = await import('./my-order.js'); return await handleMyOrder(req, env); }
     /* Shopify orders/create: only a nudge to import now (the import reads the orders from Shopify itself), so GoKwik
      * orders reach the dashboard + WhatsApp in seconds instead of waiting for the next cron. Throttled to 1 per 15s. */
     if (path === '/api/shopify/orders' && req.method === 'POST') {
