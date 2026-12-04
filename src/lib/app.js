@@ -650,6 +650,18 @@ export async function handle(req, env0, ctx) {
     if (path === '/api/shipprime/webhook' && req.method === 'POST') { const { handleSpWebhook } = await import('./shipprime.js'); return await handleSpWebhook(req, env); }
     /* GoKwik's server has no Origin header: handled before the storefront origin check (key in ?k= instead) */
     if (path === '/api/gokwik/webhook' && req.method === 'POST') return await handleGokwik(req, env);
+    /* Shopify orders/create: only a nudge to import now (the import reads the orders from Shopify itself), so GoKwik
+     * orders reach the dashboard + WhatsApp in seconds instead of waiting for the next cron. Throttled to 1 per 15s. */
+    if (path === '/api/shopify/orders' && req.method === 'POST') {
+      const e2 = await withSettings(env);
+      const last = await e2.DB.prepare("SELECT v FROM settings WHERE k='shop_hook_at'").first().catch(() => null);
+      if (last && now() - Number(JSON.parse(last.v || '0')) < 15) return json({ ok: true, throttled: true });
+      await e2.DB.prepare("INSERT INTO settings (k, v) VALUES ('shop_hook_at', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(String(now())).run().catch(() => {});
+      const m = await import('./shopify-import.js');
+      const r = await m.importShopifyOrders(e2, { days: 0.03 }).catch((e) => ({ error: String(e.message || e) }));
+      console.log('shopify hook import', JSON.stringify(r));
+      return json({ ok: true });
+    }
     if (path === '/api/agent/run' && req.method === 'GET') { const { handleAgent } = await import('./agent.js'); return await handleAgent(req, env); }
     if (path === '/api/admin/leads') return await handleAdminLeads(req, env);
     if (path === '/api/admin/login' && req.method === 'POST') return await handleLogin(req, env);
