@@ -696,6 +696,29 @@ const ACTIONS = {
     await putSetting(env, 'ai', a);
     return { ok: true };
   },
+  /** Swap one line of an order for another product (customer request) without editing the Shopify order:
+   *  b = { order: "#2906" or id, from: "<line title>", to_variant: "<variant id>" }. Saves settings.item_swaps and the
+   *  dashboard's contents_json, so packing / Shiprocket / label show the new item. */
+  async swap_item(env, b) {
+    const name = '#' + String(b.order || '').replace(/^#/, '');
+    const row = await env.DB.prepare('SELECT order_id, contents_json FROM orders WHERE order_name=? OR order_id=?').bind(name, String(b.order)).first();
+    if (!row) throw new Error('Order not in the dashboard yet');
+    const { gql } = await import('./shopify.orig.js');
+    const v = (await gql(env, `query($id:ID!){ productVariant(id:$id){ legacyResourceId title sku product{ title featuredImage{ url } } inventoryItem{ measurement{ weight{ value unit } } } } }`,
+      { id: `gid://shopify/ProductVariant/${String(b.to_variant).replace(/\D/g, '')}` })).productVariant;
+    if (!v) throw new Error('Variant not found');
+    const w = v.inventoryItem?.measurement?.weight; const G = { GRAMS: 1, KILOGRAMS: 1000, OUNCES: 28.35, POUNDS: 453.6 };
+    const to = { title: v.product.title, variantTitle: v.title === 'Default Title' ? '' : v.title, sku: v.sku || '', image: v.product.featuredImage?.url || '', weightG: w ? Math.round(Number(w.value) * (G[w.unit] || 1)) : 0 };
+    const cur = await env.DB.prepare("SELECT v FROM settings WHERE k='item_swaps'").first().catch(() => null);
+    const all = cur ? JSON.parse(cur.v || '{}') : {};
+    all[row.order_id] = [...(all[row.order_id] || []).filter((x) => x.from !== b.from), { from: b.from, to, at: Date.now() }];
+    await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('item_swaps', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify(all)).run();
+    let lines = []; try { lines = JSON.parse(row.contents_json || '[]'); } catch { lines = []; }
+    let hit = false;
+    lines = lines.map((l) => (String(l.title).toLowerCase() === String(b.from).toLowerCase() ? (hit = true, { ...l, id: String(v.legacyResourceId), title: to.title, swapped_from: l.title }) : l));
+    await env.DB.prepare('UPDATE orders SET contents_json=? WHERE order_id=?').bind(JSON.stringify(lines), row.order_id).run();
+    return { ok: true, order_id: row.order_id, line_found: hit, to };
+  },
   /** Send one free-text WhatsApp message now and return the provider's own answer (diagnoses "sent but not received"). */
   async wa_text_test(env, b) {
     const to = digits(b.to).slice(-10);

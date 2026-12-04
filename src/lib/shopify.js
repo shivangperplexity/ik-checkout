@@ -7,6 +7,20 @@ import { gql, variantNodes } from './shopify.orig.js';
 import { toPaise } from './pricing.js';
 
 const GRAMS = { GRAMS: 1, KILOGRAMS: 1000, OUNCES: 28.3495, POUNDS: 453.592 };
+/** Item swaps a customer asked for on an order Shopify will not let us edit (GoKwik orders): settings 'item_swaps' =
+ *  { "<order id>": [{ from: "<line title>", to: { title, variantTitle, sku, image, weightG } }] }. Applied wherever we
+ *  read an order's lines for packing / Shiprocket, so the label and packing list show what actually goes in the box. */
+export async function applySwaps(env, id, items) {
+  let all = {};
+  try { const r = await env.DB.prepare("SELECT v FROM settings WHERE k='item_swaps'").first(); all = r ? JSON.parse(r.v || '{}') : {}; } catch { all = {}; }
+  const list = all[String(id)] || [];
+  if (!list.length) return items;
+  return items.map((it) => {
+    const sw = list.find((x) => String(x.from).toLowerCase() === String(it.title).toLowerCase());
+    return sw ? { ...it, ...sw.to, swapped_from: it.title } : it;
+  });
+}
+
 /** Everything Shiprocket + the package-size engine need from one order. Read live; nothing here is stored. */
 export async function orderForShipping(env, id) {
   const d = await gql(env, `query($id:ID!){ order(id:$id){ id name email cancelledAt displayFulfillmentStatus
@@ -16,11 +30,11 @@ export async function orderForShipping(env, id) {
   const o = d.order; if (!o) return null;
   return {
     name: o.name, email: o.email || '', cancelled: !!o.cancelledAt, fulfillment: o.displayFulfillmentStatus, address: o.shippingAddress || {},
-    items: (o.lineItems?.nodes || []).map((l) => {
+    items: await applySwaps(env, id, (o.lineItems?.nodes || []).map((l) => {
       const w = l.variant?.inventoryItem?.measurement?.weight;
       return { title: l.title, quantity: l.quantity, sku: l.sku || '', variantTitle: l.variantTitle || '', tags: l.product?.tags || [], productType: l.product?.productType || '',
         weightG: w ? Math.round(Number(w.value) * (GRAMS[w.unit] || 1)) : 0, unitPrice: Number(l.discountedUnitPriceSet?.shopMoney?.amount || 0) };
-    }),
+    })),
   };
 }
 
@@ -93,11 +107,11 @@ export async function packingItems(env, ids) {
     for (const n of d.nodes || []) {
       if (!n || !n.legacyResourceId) continue;
       out[String(n.legacyResourceId)] = { name: n.name, first_name: n.shippingAddress?.firstName || '', city: n.shippingAddress?.city || '', addr: n.shippingAddress || null,
-        items: (n.lineItems?.nodes || []).map((l) => {
+        items: await applySwaps(env, n.legacyResourceId, (n.lineItems?.nodes || []).map((l) => {
           const w = l.variant?.inventoryItem?.measurement?.weight;
           return { title: l.title, quantity: l.quantity, variantTitle: l.variantTitle || '', sku: l.sku || '', image: l.image?.url || l.product?.featuredImage?.url || '',
             tags: l.product?.tags || [], productType: l.product?.productType || '', weightG: w ? Math.round(Number(w.value) * (GRAMS[w.unit] || 1)) : 0 };
-        }) };
+        })) };
     }
   }
   return out;
