@@ -8,7 +8,7 @@
  */
 import { verifyAddr, linkShapeOk } from './wa-token.js';
 import { withSettings } from './settings.js';
-import { orderDetail } from './shopify.js';
+import { orderDetail, applySwaps } from './shopify.js';
 import { canEdit, handleAddr } from './wa-address.js';
 import { STATE_CODES } from './util.js';
 
@@ -29,7 +29,8 @@ async function summary(env, orderId, row) {
     ok: true, order_name: row.order_name, phone: String(row.phone || '').replace(/^(\d{2})\d{5}/, '$1•••••'),
     method: row.method, paid: row.status === 'paid' || !!row.converted_at, cancelled, packed: !!row.packed_at,
     total: Number(o?.totalPriceSet?.shopMoney?.amount || 0),
-    items: (o?.lineItems?.nodes || []).map((l) => ({ title: l.title, qty: l.quantity, variant: l.variantTitle || '', image: l.image?.url || '' })),
+    items: (await applySwaps(env, orderId, (o?.lineItems?.nodes || []).map((l) => ({ title: l.title, quantity: l.quantity, variantTitle: l.variantTitle || '', image: l.image?.url || '' }))))
+      .map((l) => ({ title: l.title, qty: l.quantity, variant: l.variantTitle || '', image: l.image || '' })),
     address: { name: a.name || '', address1: a.address1 || '', address2: a.address2 || '', pincode: a.zip || '', city: a.city || '', state: a.province || '' },
     can_edit: !cancelled && ce.ok, can_cancel: !cancelled && !row.packed_at && ce.ok,
     states: [...new Set(Object.keys(STATE_CODES || {}))].map((k) => k.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, 'and')),
