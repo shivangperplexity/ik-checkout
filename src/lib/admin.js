@@ -699,6 +699,14 @@ const ACTIONS = {
   /** Swap one line of an order for another product (customer request) without editing the Shopify order:
    *  b = { order: "#2906" or id, from: "<line title>", to_variant: "<variant id>" }. Saves settings.item_swaps and the
    *  dashboard's contents_json, so packing / Shiprocket / label show the new item. */
+  /** The customer's order page link (edit address / cancel) for one order: b = { order: "#2906" } */
+  async order_link(env, b) {
+    const name = '#' + String(b.order || '').replace(/^#/, '');
+    const row = await env.DB.prepare('SELECT order_id FROM orders WHERE order_name=?').bind(name).first();
+    if (!row) throw new Error('Order not in the dashboard yet');
+    const { addrLink } = await import('./wa-token.js');
+    return { ok: true, link: await addrLink(env, row.order_id) };
+  },
   async swap_item(env, b) {
     const name = '#' + String(b.order || '').replace(/^#/, '');
     const row = await env.DB.prepare('SELECT order_id, contents_json FROM orders WHERE order_name=? OR order_id=?').bind(name, String(b.order)).first();
