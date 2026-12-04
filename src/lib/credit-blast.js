@@ -88,15 +88,36 @@ export async function overview(env) {
 export async function start(env) { const st = await state(env); await save(env, { ...st, status: 'sending', started_at: st.started_at || now() }); return overview(env); }
 export async function pause(env) { const st = await state(env); await save(env, { ...st, status: 'paused' }); return overview(env); }
 
-/** The button's link (after the store address): the person's cart rebuilt, with the credit code and tracking. */
-async function linkFor(env, phone) {
-  const tag = 'ref=' + CODE + '&utm_source=whatsapp&utm_medium=broadcast&utm_campaign=credit50';
+/** One private Shopify code per person: ₹50 off, usable once, expires with the credit, stacks with BOGO/PREPAID10.
+ *  Kept in credit_codes so a re-send reuses it. A forwarded code dies after its first use. */
+async function personalCode(env, phone, until) {
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS credit_codes (phone TEXT PRIMARY KEY, code TEXT, discount_id TEXT, created INTEGER)').run();
+  const have = await env.DB.prepare('SELECT code FROM credit_codes WHERE phone=?').bind(String(phone)).first();
+  if (have?.code) return have.code;
+  const { gql } = await import('./shopify.orig.js');
+  const code = 'CR50-' + Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[b % 31]).join('');
+  const r = await gql(env, `mutation($d: DiscountCodeBasicInput!){ discountCodeBasicCreate(basicCodeDiscount:$d){ codeDiscountNode{ id } userErrors{ message } } }`, { d: {
+    title: 'Store credit ₹50 ' + String(phone).slice(-4), code, startsAt: new Date().toISOString(),
+    endsAt: until ? new Date(until * 1000).toISOString() : null, usageLimit: 1, appliesOncePerCustomer: true,
+    customerSelection: { all: true }, customerGets: { value: { discountAmount: { amount: '50', appliesOnEachItem: false } }, items: { all: true } },
+    combinesWith: { productDiscounts: true, orderDiscounts: true, shippingDiscounts: true },
+  } });
+  const out = r?.discountCodeBasicCreate || r?.data?.discountCodeBasicCreate;
+  const err = out?.userErrors?.[0]?.message; if (err || !out?.codeDiscountNode) throw new Error('credit code: ' + (err || 'not created'));
+  await env.DB.prepare('INSERT OR REPLACE INTO credit_codes (phone,code,discount_id,created) VALUES (?,?,?,?)').bind(String(phone), code, out.codeDiscountNode.id, now()).run();
+  return code;
+}
+
+/** The button's link (after the store address): the person's cart rebuilt, with their own credit code and tracking. */
+async function linkFor(env, phone, until) {
+  const mine = await personalCode(env, phone, until);
+  const tag = 'discount=' + mine + '&ref=' + CODE + '&utm_source=whatsapp&utm_medium=broadcast&utm_campaign=credit50';
   try {
     const row = await env.DB.prepare('SELECT cart_json FROM leads WHERE phone=?').bind(String(phone)).first();
     const lines = JSON.parse(row?.cart_json || '[]').filter((l) => l && /^\d+$/.test(String(l.variant_id)) && !l.upsell);
     if (lines.length) return 'cart/' + lines.slice(0, 20).map((l) => `${l.variant_id}:${Math.max(1, Number(l.quantity) || 1)}`).join(',') + '?storefront=true&' + tag;
   } catch { /* plain cart link */ }
-  return 'collections/bestsellers?' + tag;
+  return 'discount/' + mine + '?redirect=/collections/bestsellers&' + tag.replace(/^discount=[^&]+&/, '');
 }
 
 /** Cron: send the next few. */
@@ -117,7 +138,7 @@ export async function creditTick(env, { per = 20 } = {}) {
   for (const p of list.slice(0, per)) {
     let preview = '';
     try {
-      const id = await metaSendTemplate(env, { name: TEMPLATE, phone: p.phone, keys: [], values: [p.name, tillText(st.until)], urlParam: await linkFor(env, p.phone), onText: (t) => { preview = t; } });
+      const id = await metaSendTemplate(env, { name: TEMPLATE, phone: p.phone, keys: [], values: [p.name, tillText(st.until)], urlParam: await linkFor(env, p.phone, st.until), onText: (t) => { preview = t; } });
       await log(p.phone, 'sent', id, null, preview.slice(0, 500)); sent++;
     } catch (e) {
       const m = String(e.message || e);
