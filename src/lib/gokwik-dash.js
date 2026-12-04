@@ -28,9 +28,28 @@ export async function gkGet(env, url) {
   const r = await fetch(url, { headers: {
     accept: 'application/json, text/plain, */*', 'merchant-mid': env.GK_MID || '19otyf56erbw', origin: 'https://dashboard.gokwik.co', referer: 'https://dashboard.gokwik.co/',
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36', cookie } });
+  await rollCookies(env, cookie, r).catch(() => {});
   if (r.status === 401 || r.status === 403) throw new Error('GoKwik login expired: paste fresh cookies');
   if (!r.ok) throw new Error('GoKwik HTTP ' + r.status);
   return r.json();
+}
+/** Rolling session: when GoKwik answers with Set-Cookie (refreshed token), fold the new values into the saved cookie
+ *  string, so the login the cron keeps using every 5 min stays alive without anyone pasting cookies again. */
+async function rollCookies(env, cookie, r) {
+  const set = typeof r.headers.getSetCookie === 'function' ? r.headers.getSetCookie() : [];
+  if (!set.length) return;
+  const jar = new Map(cookie.split(/;\s*/).filter(Boolean).map((kv) => { const i = kv.indexOf('='); return [kv.slice(0, i), kv.slice(i + 1)]; }));
+  let changed = false;
+  for (const line of set) {
+    const kv = line.split(';')[0]; const i = kv.indexOf('='); if (i < 1) continue;
+    const k = kv.slice(0, i).trim(), v = kv.slice(i + 1).trim();
+    if (/max-age=0|expires=thu, 01 jan 1970/i.test(line) || !v) continue;
+    if (jar.get(k) !== v) { jar.set(k, v); changed = true; }
+  }
+  if (!changed) return;
+  const next = [...jar].map(([k, v]) => k + '=' + v).join('; ');
+  await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('gk_cookies', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify(next)).run();
+  console.log('gokwik cookies refreshed', set.map((l) => l.split('=')[0]).join(','));
 }
 /* the resume-checkout link: GoKwik's field name isn't documented, so take the first http(s) value under a url / link key */
 function findLink(o) {
