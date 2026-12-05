@@ -14,7 +14,7 @@ export async function inboundFor(env, { orders = [], days = 3 } = {}) {
   const keys = [...byPhone.keys()];
   const rows = (await env.DB.prepare(`SELECT ts, phone, preview, trigger FROM messages WHERE direction='in' AND ts>? AND (${keys.map(() => "phone LIKE ?").join(' OR ')}) ORDER BY ts`)
     .bind(Math.floor(Date.now() / 1000) - days * 86400, ...keys.map((k) => '%' + k)).all()).results;
-  return { ok: true, msgs: rows.map((r) => ({ order: byPhone.get(String(r.phone).slice(-10)) || '', at: new Date((r.ts + 19800) * 1000).toISOString().slice(5, 16).replace('T', ' '), text: String(r.preview || '').slice(0, 200) })) };
+  return { ok: true, msgs: rows.map((r) => ({ order: byPhone.get(String(r.phone).slice(-10)) || '', at: new Date((Number(r.ts) + 19800) * 1000).toISOString().slice(5, 16).replace('T', ' '), text: String(r.preview || '').slice(0, 200) })) };
 }
 
 export async function ofdToday(env, { date = '' } = {}) {
