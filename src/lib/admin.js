@@ -699,6 +699,8 @@ const ACTIONS = {
   /** Swap one line of an order for another product (customer request) without editing the Shopify order:
    *  b = { order: "#2906" or id, from: "<line title>", to_variant: "<variant id>" }. Saves settings.item_swaps and the
    *  dashboard's contents_json, so packing / Shiprocket / label show the new item. */
+  /** Today's delivery run from tracking scans: { ofd, delivered, failed, still_out }. b = { date: 'YYYY-MM-DD' } optional */
+  async ofd_today(env, b) { const m = await import('./ofd-today.js'); return m.ofdToday(env, b || {}); },
   /** The customer's order page link (edit address / cancel) for one order: b = { order: "#2906" } */
   async order_link(env, b) {
     const name = '#' + String(b.order || '').replace(/^#/, '');
