@@ -38,7 +38,7 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
   for (const o of list) {
     const tags = (o.tags || []).map((t) => String(t).toLowerCase());
     /* IK Checkout's own orders carry the ik-checkout tag (barter / partial ones are draft orders) */
-    if (o.cancelledAt || String(o.displayFinancialStatus).toUpperCase() === 'VOIDED' || o.sourceName === 'shopify_draft_order' || tags.includes('ik-checkout') || tags.some((t) => t.startsWith('barter'))) continue;
+    if (o.cancelledAt || String(o.displayFinancialStatus).toUpperCase() === 'VOIDED' || (o.sourceName === 'shopify_draft_order' && !tags.some((t) => t.startsWith('reopened-from'))) || (tags.includes('ik-checkout') && !tags.some((t) => t.startsWith('reopened-from'))) || tags.some((t) => t.startsWith('barter'))) continue;
     /* give a just-placed order a couple of minutes, so a checkout that writes its own row first always wins */
     if (Date.parse(o.createdAt) > Date.now() - 2 * 60000) continue;
     const id = String(o.legacyResourceId);
