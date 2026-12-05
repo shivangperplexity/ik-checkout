@@ -700,6 +700,13 @@ const ACTIONS = {
    *  b = { order: "#2906" or id, from: "<line title>", to_variant: "<variant id>" }. Saves settings.item_swaps and the
    *  dashboard's contents_json, so packing / Shiprocket / label show the new item. */
   /** Today's delivery run from tracking scans: { ofd, delivered, failed, still_out }. b = { date: 'YYYY-MM-DD' } optional */
+  /** Why Delivered events do / don't go to Meta: delivered parcels of the last 7 days and their dv_at state */
+  async meta_dv_check(env) {
+    const t = Math.floor(Date.now() / 1000);
+    const rows = (await env.DB.prepare(`SELECT s.order_id, s.order_name AS sname, s.delivered_at, s.tracked_at, o.order_name, o.dv_at, o.idem FROM shipments s
+      LEFT JOIN orders o ON o.order_id=s.order_id WHERE s.stage='delivered' AND COALESCE(s.delivered_at, s.tracked_at, 0) > ? ORDER BY s.delivered_at DESC LIMIT 60`).bind(t - 7 * 86400).all()).results;
+    return { ok: true, n: rows.length, no_order_row: rows.filter((r) => !r.idem).map((r) => r.sname), sent: rows.filter((r) => r.dv_at).length, pending: rows.filter((r) => r.idem && !r.dv_at).map((r) => r.order_name) };
+  },
   async ndr_escalate(env, b) { const m = await import('./ofd-today.js'); return m.escalateFake(env, b || {}); },
   async inbound_for(env, b) { const m = await import('./ofd-today.js'); return m.inboundFor(env, b || {}); },
   async ofd_today(env, b) { const m = await import('./ofd-today.js'); return m.ofdToday(env, b || {}); },
