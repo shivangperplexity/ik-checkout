@@ -77,6 +77,7 @@ export async function importShopifyOrders(env, { days = 3 } = {}) {
 const rs = (p) => String(Math.round(p / 100));
 async function notifyOnce(env, o, { partial, paidNow }) {
   if (Date.parse(o.createdAt) < Date.now() - 3 * 3600000) return;
+  if ((o.tags || []).some((t) => String(t).startsWith('reopened-from'))) return; /* re-created orders: the customer already got their messages */
   const sent = await env.DB.prepare("SELECT 1 FROM messages WHERE order_name=? AND direction='out' AND trigger IN ('cod_placed','cod_confirm','prepaid_paid','partial_paid') LIMIT 1").bind(o.name).first().catch(() => null);
   if (sent) return;
   const a = o.shippingAddress || {};
