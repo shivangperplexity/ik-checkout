@@ -28,13 +28,13 @@ export function methodOf(o) {
   return String(o.displayFinancialStatus || '').toUpperCase() === 'PAID' ? 'prepaid' : 'cod';
 }
 
-export async function importShopifyOrders(env, { days = 3 } = {}) {
+export async function importShopifyOrders(env, { days = 3, only = '' } = {}) {
   if (!env.DB) return { skipped: true };
   await env.DB.prepare('ALTER TABLE orders ADD COLUMN IF NOT EXISTS page_url TEXT').run().catch(() => {});
   const since = new Date(Date.now() - days * 86400000).toISOString();
-  const d = await gql(env, Q, { q: `created_at:>='${since}'` });
+  const d = await gql(env, Q, { q: only ? `name:${String(only).replace(/^#/, '')}` : `created_at:>='${since}'` });
   const list = d?.orders?.nodes || [];
-  const out = { seen: list.length, added: [] };
+  const out = { seen: list.length, added: [], ...(only ? { found: list.map((o) => ({ name: o.name, src: o.sourceName, fin: o.displayFinancialStatus, tags: o.tags, cancelled: o.cancelledAt })) } : {}) };
   for (const o of list) {
     const tags = (o.tags || []).map((t) => String(t).toLowerCase());
     /* IK Checkout's own orders carry the ik-checkout tag (barter / partial ones are draft orders) */

@@ -1041,7 +1041,7 @@ const ACTIONS = {
   /* Pull GoKwik / Shopify-checkout orders now (the Orders page calls this on open; cron does it too). */
   async import_shopify(env, b) {
     const m = await import('./shopify-import.js');
-    return m.importShopifyOrders(env, { days: Math.min(Number(b && b.days) || 3, 14) });
+    return m.importShopifyOrders(env, { days: Math.min(Number(b && b.days) || 3, 14), only: (b && b.only) || '' });
   },
   /* GoKwik abandoned carts (30 Nov 2026): raw webhook hits from gk_events + the leads they created, plus GoKwik checkout clicks. */
   /** Read-only GET on the GoKwik dashboard API (path under api.gokwik.co), trimmed. For finding fields like the RTO risk. */
