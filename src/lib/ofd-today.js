@@ -23,7 +23,7 @@ export async function ofdToday(env, { date = '' } = {}) {
         out.ofd++; out.ofd_orders.push(r.order_name);
         const last = today.slice().sort((a, b) => (a.event_time > b.event_time ? -1 : 1))[0];
         if (t.status === 'delivered' && String(t.delivered_date).slice(0, 10) === day) out.delivered++;
-        else if (last && !(last.status_code === 'OFD' || OFD.test(last.message))) { out.failed++; out.failed_orders.push(r.order_name); }
+        else if (last && !(last.status_code === 'OFD' || OFD.test(last.message))) { out.failed++; out.failed_orders.push(`${r.order_name} | ${r.courier || r.provider} | ${String(last.event_time).slice(11, 16)} | ${last.message}`); }
         else { out.still_out++; out.out_orders.push(r.order_name); }
       } catch { out.errors++; }
     }
