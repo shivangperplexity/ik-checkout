@@ -4,6 +4,22 @@ import { trackRaw, adaptTrack } from './shiprocket.js';
 
 const OFD = /out\s*for\s*delivery|\bofd\b/i;
 
+/** Fake-attempt escalation for Shiprocket NDRs: a re-attempt request carrying a formal complaint note (Shiprocket's
+ *  API has no separate "escalate" call; the note reaches the courier with the re-attempt). b = { orders: ['#2749'], note } */
+export async function escalateFake(env, { orders = [], note = '' } = {}) {
+  const { ndrAction } = await import('./shiprocket.js');
+  const out = [];
+  for (const o of orders) {
+    const name = '#' + String(o).replace(/^#/, '');
+    const r = await env.DB.prepare("SELECT s.awb, s.courier, s.provider, o.phone FROM shipments s JOIN orders o ON o.order_id=s.order_id WHERE o.order_name=? AND s.awb IS NOT NULL ORDER BY s.created_at DESC LIMIT 1").bind(name).first();
+    if (!r) { out.push({ order: name, ok: false, error: 'no shipment' }); continue; }
+    const comments = (note || 'FAKE ATTEMPT COMPLAINT: customer was available and wants delivery, but no call was received and the parcel was marked "Consignee Unavailable". Please call the customer before arriving and deliver. Escalate to hub manager.').slice(0, 250);
+    try { const j = await ndrAction(env, { awb: r.awb, action: 're-attempt', comments, phone: r.phone || undefined }); out.push({ order: name, awb: r.awb, courier: r.courier, ok: true, date: j.deferred_date }); }
+    catch (e) { out.push({ order: name, awb: r.awb, courier: r.courier, ok: false, error: String(e.message || e).slice(0, 160) }); }
+  }
+  return { ok: true, results: out };
+}
+
 /** Inbound WhatsApp messages from the customers of these orders in the last `days` days. b = { orders: ['#2816'], days } */
 export async function inboundFor(env, { orders = [], days = 3 } = {}) {
   const names = orders.map((n) => '#' + String(n).replace(/^#/, ''));

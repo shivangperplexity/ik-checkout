@@ -700,6 +700,7 @@ const ACTIONS = {
    *  b = { order: "#2906" or id, from: "<line title>", to_variant: "<variant id>" }. Saves settings.item_swaps and the
    *  dashboard's contents_json, so packing / Shiprocket / label show the new item. */
   /** Today's delivery run from tracking scans: { ofd, delivered, failed, still_out }. b = { date: 'YYYY-MM-DD' } optional */
+  async ndr_escalate(env, b) { const m = await import('./ofd-today.js'); return m.escalateFake(env, b || {}); },
   async inbound_for(env, b) { const m = await import('./ofd-today.js'); return m.inboundFor(env, b || {}); },
   async ofd_today(env, b) { const m = await import('./ofd-today.js'); return m.ofdToday(env, b || {}); },
   /** The customer's order page link (edit address / cancel) for one order: b = { order: "#2906" } */
