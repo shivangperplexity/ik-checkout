@@ -15,15 +15,19 @@ const REPORT_ACTIONS = new Set(['ads_probe', 'ads_overview', 'ads_tree', 'ads_cr
 
 export async function handleAgent(req, env) {
   const key = String(env.AGENT_KEY || '');
-  const reportKey = String(env.CHATGPT_AGENT_KEY || '');
-  if (key.length < 32 && reportKey.length < 32) return json({ ok: false, error: 'not found' }, 404);
+  const reportKeys = [env.CHATGPT_AGENT_KEY, env.CHATGPT_ADS_REPORT_KEY].map(k => String(k || '')).filter(k => k.length >= 32);
+  if (key.length < 32 && reportKeys.length === 0) return json({ ok: false, error: 'not found' }, 404);
   const q = new URL(req.url).searchParams;
   const ts = Number(q.get('ts')), a = String(q.get('act') || ''), p = String(q.get('p') || ''), s = String(q.get('s') || '');
   if (!ts || Math.abs(Date.now() / 1000 - ts) > 300) return json({ ok: false, error: 'expired' }, 401);
   if (!/^[a-z0-9_]{2,40}$/.test(a) || !/^[0-9a-f]{64}$/.test(s)) return json({ ok: false, error: 'bad request' }, 400);
   const signed = `${ts}.${a}.${p}`;
-  const reportAllowed = reportKey.length >= 32 && REPORT_ACTIONS.has(a) &&
-    safeEqual(await hmacSha256hex(reportKey, signed), s);
+  let reportAllowed = false;
+  if (REPORT_ACTIONS.has(a)) {
+    for (const reportKey of reportKeys) {
+      if (safeEqual(await hmacSha256hex(reportKey, signed), s)) { reportAllowed = true; break; }
+    }
+  }
   const adminAllowed = !reportAllowed && key.length >= 32 &&
     safeEqual(await hmacSha256hex(key, signed), s);
   if (!reportAllowed && !adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
