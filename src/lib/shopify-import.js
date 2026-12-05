@@ -40,7 +40,8 @@ export async function importShopifyOrders(env, { days = 3, only = '' } = {}) {
     /* IK Checkout's own orders carry the ik-checkout tag (barter / partial ones are draft orders) */
     if (o.cancelledAt || String(o.displayFinancialStatus).toUpperCase() === 'VOIDED' || (o.sourceName === 'shopify_draft_order' && !tags.some((t) => t.startsWith('reopened-from'))) || (tags.includes('ik-checkout') && !tags.some((t) => t.startsWith('reopened-from'))) || tags.some((t) => t.startsWith('barter'))) continue;
     /* give a just-placed order a couple of minutes, so a checkout that writes its own row first always wins */
-    if (Date.parse(o.createdAt) > Date.now() - 2 * 60000) continue;
+    /* (GoKwik never writes its own row, so its orders are taken at once) */
+    if (sourceOf(o) !== 'gokwik' && Date.parse(o.createdAt) > Date.now() - 2 * 60000) continue;
     const id = String(o.legacyResourceId);
     /* 1 Dec 2026: GoKwik partial COD (e.g. #2810): what was paid online is the advance, so COD due = outstanding only */
     const paidNow = Math.round((Number(o.totalReceivedSet?.shopMoney?.amount) || 0) * 100);
