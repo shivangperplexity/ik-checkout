@@ -134,10 +134,13 @@ export async function ensureRiskCols(env) {
 export async function syncRisk(env, { days = 2 } = {}) {
   await ensureRiskCols(env);
   const end = istDate(Date.now()), start = istDate(Date.now() - (days - 1) * 86400000);
-  let seen = 0, set = 0, high = [];
+  let seen = 0, set = 0, high = [], first = '';
   for (let page = 1; page <= 10; page++) {
     const j = await gkGet(env, `https://api.gokwik.co/v3/api/dashboard/orders/all?page=${page}&pageSize=50&sortKey=created_at&sortOrder=-1&start_dt=${start}&end_dt=${end}&is_multi_platform=false&mode=live`);
     const arr = j?.data?.orders || j?.data?.response || [];
+    /* GoKwik sometimes ignores page= and returns page 1 again: stop instead of re-reading it 10 times */
+    if (page > 1 && arr[0] && String(arr[0].id) === first) break;
+    if (page === 1) first = String(arr[0]?.id || '');
     for (const o of arr) {
       seen++;
       const moid = String(o.moid || ''); if (!moid) continue;
@@ -145,7 +148,7 @@ export async function syncRisk(env, { days = 2 } = {}) {
       const r = await env.DB.prepare('UPDATE orders SET gk_risk=?, gk_score=?, gk_reason=? WHERE order_id=? AND COALESCE(gk_risk,\'\')<>?')
         .bind(flag, Number(o.rto_score) || 0, String(o.rto_reason || '').slice(0, 200), moid, flag).run().catch(() => null);
       if (r?.meta?.changes || r?.changes) set++;
-      if (/high/i.test(flag)) high.push(String(o.order_name || moid));
+      if (/high/i.test(flag)) if (!high.includes(String(o.order_name || moid))) high.push(String(o.order_name || moid));
     }
     if (arr.length < 50) break;
   }

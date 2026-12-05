@@ -1038,7 +1038,12 @@ const ACTIONS = {
     if (b && b.refresh) sync = await m.syncAbandoned(env, { days: Math.min(Number(b.days) || 2, 7), max: 40 }).catch((e) => ({ error: String(e.message || e) }));
     return { sync, rows: await m.listAbandoned(env, { days: Number(b && b.days) || 7 }) };
   },
-  async gk_cookies_set(env, b) { const m = await import('./gokwik-dash.js'); return m.setCookies(env, b && b.cookies); },
+  async gk_cookies_set(env, b) {
+    const m = await import('./gokwik-dash.js'); const r = await m.setCookies(env, b && b.cookies);
+    /* pull the RTO status straight away instead of waiting for the next cron */
+    const risk = await m.syncRisk(env, { days: 3 }).catch((e) => ({ error: String(e.message || e) }));
+    return { ...(r || {}), risk };
+  },
   /** Send Meta a CAPI Purchase (with customer data) for imported GoKwik orders; b.days re-imports first to pick up IP / browser. */
   async gk_capi_sweep(env, b) {
     const m = await import('./shopify-import.js');
