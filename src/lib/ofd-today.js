@@ -4,6 +4,19 @@ import { trackRaw, adaptTrack } from './shiprocket.js';
 
 const OFD = /out\s*for\s*delivery|\bofd\b/i;
 
+/** Inbound WhatsApp messages from the customers of these orders in the last `days` days. b = { orders: ['#2816'], days } */
+export async function inboundFor(env, { orders = [], days = 3 } = {}) {
+  const names = orders.map((n) => '#' + String(n).replace(/^#/, ''));
+  if (!names.length) return { ok: true, msgs: [] };
+  const ph = (await env.DB.prepare(`SELECT order_name, phone FROM orders WHERE order_name IN (${names.map(() => '?').join(',')})`).bind(...names).all()).results;
+  const byPhone = new Map(ph.map((r) => [String(r.phone), r.order_name]));
+  if (!byPhone.size) return { ok: true, msgs: [] };
+  const keys = [...byPhone.keys()];
+  const rows = (await env.DB.prepare(`SELECT ts, phone, preview, trigger FROM messages WHERE direction='in' AND ts>? AND (${keys.map(() => "phone LIKE ?").join(' OR ')}) ORDER BY ts`)
+    .bind(Math.floor(Date.now() / 1000) - days * 86400, ...keys.map((k) => '%' + k)).all()).results;
+  return { ok: true, msgs: rows.map((r) => ({ order: byPhone.get(String(r.phone).slice(-10)) || '', at: new Date((r.ts + 19800) * 1000).toISOString().slice(5, 16).replace('T', ' '), text: String(r.preview || '').slice(0, 200) })) };
+}
+
 export async function ofdToday(env, { date = '' } = {}) {
   const ist = new Date(Date.now() + 19800e3).toISOString().slice(0, 10);
   const day = date || ist;
