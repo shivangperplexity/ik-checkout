@@ -127,6 +127,10 @@ export async function processInbound(env0, msgs) {
       await sendText(env, '91' + m.from, 'Done, you are subscribed to Ink Kulture updates again.');
       continue;
     }
+    /* we asked for the complete address (lib/addr-ask.js): the reply is tagged for the owner to read, never parsed */
+    if (action !== 'CANCEL') {
+      try { const { markAddressReply } = await import('./addr-ask.js'); if (await markAddressReply(env, m.from, m.text)) continue; } catch (e) { console.error('addr reply', e.message); }
+    }
     /* "yes" / "correct" typed under the delivery-address question: address confirmed, pay-online offer follows */
     if (!action || action === 'CONFIRM') {
       try { const { typedAddressOk } = await import('./wa-address.js'); if (await typedAddressOk(env, m.from, m.text)) continue; } catch (e) { console.error('typed address', e.message); }

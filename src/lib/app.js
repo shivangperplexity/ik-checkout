@@ -675,6 +675,18 @@ export async function handle(req, env0, ctx) {
       if (!env.CRON_SECRET || req.headers.get('Authorization') !== `Bearer ${env.CRON_SECRET}`) return json({ error: 'unauthorized' }, 401);
       return json({ ok: true, ...(await runCron(env)) });
     }
+    /* every minute: the spaced abandoned-cart nudge queue (lib/nudge-queue.js), one send per run */
+    if (path === '/api/cron-q') {
+      if (!env.CRON_SECRET || req.headers.get('Authorization') !== `Bearer ${env.CRON_SECRET}`) return json({ error: 'unauthorized' }, 401);
+      const Q = await import('./nudge-queue.js');
+      const r = await Q.processQueue(env, async (e, phone) => {
+        const { action } = await import('./admin.js');
+        const { withSettings } = await import('./settings.js');
+        return action('nudge')(await withSettings(e), { phone });
+      }).catch((e) => ({ error: String(e.message || e) }));
+      if (r.sent || r.error) console.log('nudge queue', JSON.stringify(r));
+      return json({ ok: true, ...r });
+    }
 
     if (path.startsWith('/api/')) {
       if (!clientOk(req, env)) return json({ ok: false, error: 'forbidden' }, 403);

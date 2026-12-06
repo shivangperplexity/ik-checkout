@@ -187,7 +187,7 @@ function readForm(raw) {
   const g = (k, n) => String(p.get(k) || '').replace(/\s+/g, ' ').trim().slice(0, n);
   return { name: g('name', 80), address1: g('address1', 120), address2: g('address2', 120), pincode: g('pincode', 6), city: g('city', 60), state: g('state', 60) };
 }
-function validate(v) {
+export function validate(v) {
   return v.name.length < 2 ? 'Enter your full name'
     : v.address1.length < 5 ? 'Enter your house / flat and street'
     : addressProblem(v.address1, v.address2) ? addressProblem(v.address1, v.address2)

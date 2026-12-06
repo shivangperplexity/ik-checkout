@@ -1028,10 +1028,19 @@ const ACTIONS = {
       const was = await env.DB.prepare("SELECT 1 FROM messages WHERE phone=? AND trigger IN ('abandoned_cart','abandoned_blast') AND direction='out' AND COALESCE(status,'') NOT IN ('failed','skipped') LIMIT 1").bind(p).first().catch(() => null);
       if (was) { out.skipped++; continue; }
       if (out.sent.length >= 60) break;
-      try { await ACTIONS.nudge(env, { phone: p }); out.sent.push(p); } catch (e) { out.failed.push(`${p}: ${String(e.message || e).slice(0, 80)}`); }
+      out.sent.push(p);
     }
-    return { ok: true, ...out };
+    /* Dec 2026: not all at once. Queued, one every 10 min (±25 s), sent by /api/cron-q (lib/nudge-queue.js) */
+    const Q = await import('./nudge-queue.js');
+    const q = await Q.enqueue(env, out.sent);
+    return { ok: true, ...out, queued: q.queued, already: q.already, first_at: q.first_at, last_at: q.last_at };
   },
+  async nudge_queue(env, b) { const Q = await import('./nudge-queue.js'); if (b && b.stop) await Q.clearQueue(env); return { ok: true, ...(await Q.queueState(env)) }; },
+  /* Incomplete address (lib/addr-ask.js): edit it, ask the customer to type it in the chat, see the reply */
+  async addr_edit(env, b) { const A = await import('./addr-ask.js'); return A.adminEditAddress(await withSettingsFresh(env), String(b.id || ''), b.address || {}); },
+  async addr_ask(env, b) { const A = await import('./addr-ask.js'); const { withSettings } = await import('./settings.js'); return A.askAddress(await withSettings(await withSettingsFresh(env)), String(b.id || '')); },
+  async addr_status(env, b) { const A = await import('./addr-ask.js'); const s = await A.addrStatus(env, String(b.id || '')); let address = null; try { const { orderDetail } = await import('./shopify.js'); address = (await orderDetail(env, String(b.id))).shippingAddress || null; } catch { /* shown without */ } return { ok: true, ...s, address }; },
+  async addr_flags(env) { const A = await import('./addr-ask.js'); return { ok: true, flags: await A.addrFlags(env) }; },
   async gk_dash(env, b) {
     const m = await import('./gokwik-dash.js');
     let sync = null;

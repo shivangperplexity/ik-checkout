@@ -54,6 +54,15 @@ export const ADDRESS_FIX_V1 = {
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Edit address' }] },
   ],
 };
+/* Dec 2026: address incomplete, the customer types the full address back in the chat (no form, no button) */
+export const ADDRESS_ASK_V1 = {
+  name: 'address_incomplete_v1', language: 'en', category: 'UTILITY', parameter_format: 'NAMED',
+  components: [
+    { type: 'BODY', text: 'Hi {{name}}, the delivery address on your Ink Kulture order {{order}} is incomplete, so the courier may not be able to deliver it.\n\nPlease reply to this message with your full address: house / flat no, building, street, area, landmark, city and PIN code.',
+      example: named([['name', 'Riya'], ['order', '#1663']]) },
+    FOOT,
+  ],
+};
 /* Nov 2026: every order message carries a "Track or cancel order" button to the inkkulture.in track page
    (lib/self-cancel.js trackLink: the button's {{1}} is the signed order key) */
 const TRACK_BTN = { type: 'URL', text: 'Track or cancel order', url: 'https://www.inkkulture.in/pages/track?k={{1}}', example: ['https://www.inkkulture.in/pages/track?k=18983563919595.a1b2c3d4e5f6'] };
@@ -102,4 +111,4 @@ export const ABANDON_EX_M = exTpl('checkout_reminder_ex_m_offer', 'Jaise woh chh
 export const ABANDON_EX_F = exTpl('checkout_reminder_ex_f_offer', 'Jaise woh chhod ke chala gaya, waise aap humein mat chhodo.\nPromise: hamara tattoo uss se zyada time tak tikega. 😉');
 export const ABANDON_EX_N = exTpl('checkout_reminder_ex_offer', 'Jo chhod ke gaye, unhe jaane do. Aap humein mat chhodo.\nHamara tattoo 2 hafte tak saath nibhata hai, kuch logon se toh zyada hi. 😉');
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1];
