@@ -111,6 +111,6 @@ export async function adminEditAddress(env, id, v0) {
   await addTags(env, gidOf(id), ['address-edited-by-admin']).catch(() => {});
   await env.DB.prepare('UPDATE orders SET city=?, state_code=?, pincode=? WHERE order_id=?').bind(v.city, stateCode(v.state), v.pincode, String(id)).run().catch(() => {});
   let rebooked = null;
-  if (redo) { try { const { rebookAfterFix } = await import('./addr-fix.js'); const r = await rebookAfterFix(env, String(id), redo); rebooked = r?.shipment?.awb || r?.error || 'failed'; } catch (e) { rebooked = String(e.message || e); } }
+  if (redo) { try { const { rebookAfterFix } = await import('./addr-fix.js'); const r = await rebookAfterFix(env, String(id), redo); rebooked = r?.shipment?.awb ? { awb: r.shipment.awb, courier: r.shipment.courier || '' } : { error: r?.error || 'booking again failed' }; } catch (e) { rebooked = { error: String(e.message || e) }; } }
   return { ok: true, address: d.orderUpdate.order.shippingAddress, rebooked };
 }
