@@ -19,6 +19,8 @@ export function configureInterakt(s) {
   CFG = { key: w.transport === 'interakt' ? String(w.interakt_key || '').trim() : '', all: !!w.interakt_all, alias: w.interakt_alias || {} };
 }
 export const interaktOn = () => !!CFG.key;
+/** A named template can only go out through Interakt once its {{1}} copy is approved (admin wa_clone_positional). */
+export const aliasReady = (name) => !CFG.key || !!CFG.alias?.[name]?.ready;
 
 const split = (to) => { const d = String(to || '').replace(/\D/g, ''); return { countryCode: '+' + (d.length > 10 ? d.slice(0, d.length - 10) : '91'), phoneNumber: d.slice(-10) }; };
 const txt = (p) => String(p?.text ?? p?.payload ?? p?.coupon_code ?? '');

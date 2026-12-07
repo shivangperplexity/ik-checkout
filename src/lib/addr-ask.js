@@ -44,7 +44,14 @@ export async function askAddress(env, id) {
   if (!o.phone) throw new Error('No phone number on this order');
   const { fireTrigger, sendText } = await import('./whatsapp.js');
   const name = o.first_name || 'there';
-  let r = await fireTrigger(env, 'addr_ask', { to: o.phone, vars: { name, order: o.order_name }, orderId: String(id), orderName: o.order_name, force: true });
+  /* Interakt can't send named templates: its {{1}} copy must be approved first (refreshed here once) */
+  const I = await import('./interakt.js');
+  let ready = I.aliasReady('address_incomplete_v1');
+  if (!ready) {
+    try { const { action } = await import('./admin.js'); await action('wa_clone_positional')(env, { only: ['address_incomplete_v1'] }); const { withSettings } = await import('./settings.js'); await withSettings(env); } catch { /* falls back below */ }
+    ready = I.aliasReady('address_incomplete_v1');
+  }
+  let r = ready ? await fireTrigger(env, 'addr_ask', { to: o.phone, vars: { name, order: o.order_name }, orderId: String(id), orderName: o.order_name, force: true }) : { ok: false, error: 'The WhatsApp template is still waiting for approval (usually a few minutes). Try again shortly.' };
   let via = 'template';
   if (!r.ok) {
     const t = await sendText(env, '91' + o.phone, `Hi ${name}, the delivery address on your Ink Kulture order ${o.order_name} is incomplete, so the courier may not be able to deliver it.\n\nPlease reply here in this chat with your full address: house / flat no, building, street, area, landmark, city and PIN code.`);
