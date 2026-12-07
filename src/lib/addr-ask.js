@@ -46,7 +46,9 @@ export async function askAddress(env, id) {
   const name = o.first_name || 'there';
   /* Interakt can't send named templates: its {{1}} copy must be approved first (refreshed here once) */
   const I = await import('./interakt.js');
-  let ready = I.aliasReady('address_incomplete_v1');
+  const { triggerConfig } = await import('./settings.js');
+  const tname = triggerConfig(env, 'addr_ask').name;
+  let ready = !/_v1$/.test(tname) || I.aliasReady('address_incomplete_v1');   /* v2 is numbered: no copy needed */
   if (!ready) {
     try { const { action } = await import('./admin.js'); await action('wa_clone_positional')(env, { only: ['address_incomplete_v1'] }); const { withSettings } = await import('./settings.js'); await withSettings(env); } catch { /* falls back below */ }
     ready = I.aliasReady('address_incomplete_v1');

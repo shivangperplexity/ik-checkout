@@ -63,6 +63,14 @@ export const ADDRESS_ASK_V1 = {
     FOOT,
   ],
 };
+/* v2: numbered variables, so Interakt sends it as-is (no _p copy to wait for); short utility wording approves fast */
+export const ADDRESS_ASK_V2 = {
+  name: 'address_incomplete_v2', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hi {{1}}, the delivery address for your order {{2}} is incomplete.\n\nPlease reply here with your full address including house / flat number, street, area, landmark, city and PIN code so we can ship your order.',
+      example: { body_text: [['Riya', '#1663']] } },
+  ],
+};
 /* Nov 2026: every order message carries a "Track or cancel order" button to the inkkulture.in track page
    (lib/self-cancel.js trackLink: the button's {{1}} is the signed order key) */
 const TRACK_BTN = { type: 'URL', text: 'Track or cancel order', url: 'https://www.inkkulture.in/pages/track?k={{1}}', example: ['https://www.inkkulture.in/pages/track?k=18983563919595.a1b2c3d4e5f6'] };
@@ -111,4 +119,4 @@ export const ABANDON_EX_M = exTpl('checkout_reminder_ex_m_offer', 'Jaise woh chh
 export const ABANDON_EX_F = exTpl('checkout_reminder_ex_f_offer', 'Jaise woh chhod ke chala gaya, waise aap humein mat chhodo.\nPromise: hamara tattoo uss se zyada time tak tikega. 😉');
 export const ABANDON_EX_N = exTpl('checkout_reminder_ex_offer', 'Jo chhod ke gaye, unhe jaane do. Aap humein mat chhodo.\nHamara tattoo 2 hafte tak saath nibhata hai, kuch logon se toh zyada hi. 😉');
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2];
