@@ -88,6 +88,12 @@ export const SCHEMA = [
   /* Dec 2026: the pay-online offer as a Razorpay Payment Link (lib/wa-convert.js) */
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS convert_link_id TEXT`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS convert_link_url TEXT`,
+  /* Dec 2026: Shiprocket's RTO score for the order (lib/sr-risk.js) */
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS sr_risk TEXT`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS sr_score DOUBLE PRECISION`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS sr_reason TEXT`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS sr_addr TEXT`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS sr_risk_at BIGINT`,
   /* Partial COD (lib/partial-cod.js): advance paid online; the courier collects total_paise - advance_paise */
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS advance_paise BIGINT`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS partial_reason TEXT`,

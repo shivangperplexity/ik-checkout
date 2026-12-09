@@ -62,6 +62,8 @@ export default {
       await autoCancelStale(env).catch((e) => console.error('autoCancelStale', e));
       /* one hour after an unconfirmed COD order: "confirm or it is cancelled in 48 h" (lib/cod-warning.js) */
       await (async () => { const { withSettings } = await import('../lib/settings.js'); const { codWarnings } = await import('../lib/cod-warning.js'); const r = await codWarnings(await withSettings(env)); if (r.sent || r.failed) console.log('cod warnings', JSON.stringify(r)); })().catch((e) => console.error('codWarnings', e.message));
+      /* Shiprocket's RTO score for new orders (lib/sr-risk.js), shown on To ship */
+      await (async () => { const { withSettings } = await import('../lib/settings.js'); const { syncSrRisk } = await import('../lib/sr-risk.js'); const r = await syncSrRisk(await withSettings(env)); if (r.saved) console.log('sr risk', JSON.stringify(r)); })().catch((e) => console.error('syncSrRisk', e.message));
       /* WhatsApp shipment updates from Shiprocket tracking. */
       await (async () => { const { withSettings } = await import('../lib/settings.js'); const { shipUpdates } = await import('../lib/wa-ship.js'); return shipUpdates(await withSettings(env)); })().catch((e) => console.error('shipUpdates', e));
       /* "Address confirmed" tag on confirmed COD orders in Shopify (lib/order-tags.js) */
