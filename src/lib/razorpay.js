@@ -73,6 +73,33 @@ export async function verifyRzpOrder(env, orderId) {
   return { status: 'pending', amount: rupees(o.amount), mode: '', payment_id: '', order_id: o.id, receipt: o.receipt };
 }
 
+/**
+ * Payment Link (Dec 2026, COD -> prepaid offer): fixed amount, expires at `expireBy` (unix s, Razorpay needs it 15+ min
+ * ahead), reference_id = our txnid. Razorpay sends no SMS / email (the offer goes on WhatsApp). Returns { id, short_url }.
+ */
+export async function rzpPayLink(env, { txnid, paise, expireBy, desc, name, phone, orderId, callbackUrl }) {
+  const l = await rzp(env, 'POST', '/payment_links', {
+    amount: Math.round(paise), currency: 'INR', accept_partial: false, expire_by: Math.floor(expireBy), reference_id: String(txnid).slice(0, 40),
+    description: String(desc || '').slice(0, 2048), customer: { name: String(name || 'Customer').slice(0, 60), contact: '+91' + String(phone || '').slice(-10) },
+    notify: { sms: false, email: false }, reminder_enable: false, notes: { order_id: String(orderId), txnid: String(txnid) },
+    ...(callbackUrl ? { callback_url: callbackUrl, callback_method: 'get' } : {}),
+  });
+  return { id: l.id, short_url: l.short_url, status: l.status };
+}
+/** { status: 'created'|'paid'|'expired'|'cancelled'|..., amount_paid (paise), payment_id } */
+export async function rzpLinkStatus(env, linkId) {
+  const l = await rzp(env, 'GET', `/payment_links/${encodeURIComponent(linkId)}`);
+  const p = (l.payments || []).find((x) => x.status === 'captured') || null;
+  return { status: String(l.status || ''), amount_paid: Number(l.amount_paid) || 0, payment_id: p ? p.payment_id || p.id : '', reference_id: l.reference_id || '' };
+}
+export async function rzpLinkCancel(env, linkId) { return rzp(env, 'POST', `/payment_links/${encodeURIComponent(linkId)}/cancel`); }
+/** The redirect back from a Payment Link: HMAC(link_id|reference_id|status|payment_id) with the key secret. */
+export async function rzpLinkSignatureOk(env, { linkId, referenceId, status, paymentId, signature }) {
+  if (!linkId || !paymentId || !signature) return false;
+  const want = await hmacHex(rzpSecret(env), `${linkId}|${referenceId || ''}|${status || ''}|${paymentId}`);
+  return want.length === String(signature).length && want === String(signature);
+}
+
 /** By our txnid (the Razorpay receipt). null when Razorpay has no order for it. */
 export async function verifyRzp(env, txnid) {
   if (!rzpReady(env)) return null;

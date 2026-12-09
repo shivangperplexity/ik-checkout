@@ -85,6 +85,9 @@ export const SCHEMA = [
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS convert_txnid TEXT`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS converted_at BIGINT`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_paise BIGINT`,
+  /* Dec 2026: the pay-online offer as a Razorpay Payment Link (lib/wa-convert.js) */
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS convert_link_id TEXT`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS convert_link_url TEXT`,
   /* Partial COD (lib/partial-cod.js): advance paid online; the courier collects total_paise - advance_paise */
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS advance_paise BIGINT`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS partial_reason TEXT`,

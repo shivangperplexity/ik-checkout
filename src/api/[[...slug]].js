@@ -2,7 +2,7 @@ import { waitUntil } from '@vercel/functions';
 import { handle } from '../lib/app.js';
 import { makeDb } from '../lib/db.js';
 import { handleG4w, handleAct, autoCancelStale } from '../lib/wa-g4w.js';
-import { handlePay, handlePaid, offerPrepaidConversion } from '../lib/wa-convert.js';
+import { handlePay, handlePaid, handleRzpReturn, offerPrepaidConversion } from '../lib/wa-convert.js';
 
 // Vercel only routes single-segment /api/<x> to this file, so vercel.json rewrites two-segment paths
 // (/api/payu/return, /api/wa/webhook, /api/wa/g4w, /api/wa/act, /api/wa/addr, /api/wa/pay, /api/wa/paid, /api/admin/leads,
@@ -46,6 +46,7 @@ export default {
       if (path === '/api/wa/addr') { const { handleAddr } = await import('../lib/wa-address.js'); return await handleAddr(req, env); }
       if (path === '/api/wa/pay') return await handlePay(req, env);
       if (path === '/api/wa/paid' && req.method === 'POST') return await handlePaid(req, env, ctx);
+      if (path === '/api/wa/rzp-return') return await handleRzpReturn(req, env, ctx);
       /* reviews: the page the WhatsApp button opens, submit, photos, the public list for the website (lib/review-page.js) */
       if (path.startsWith('/api/review/')) { const { handleReview } = await import('../lib/review-page.js'); return await handleReview(req, env); }
       /* label printing agent on the packing Mac (lib/print-agent.js) */
