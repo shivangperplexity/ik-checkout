@@ -74,6 +74,7 @@
     api({ k: K, op: 'start', upi: app !== 'web' }).then(function (r) {
       if (states(r)) return;
       txn = r.txnid || '';
+      if (r.link) { location.href = r.link; return; }
       if (r.upi && app !== 'web') {
         /* the chosen app's own link (needed on iPhone); "Other UPI app" opens the phone's UPI chooser */
         var base = r.upi.replace(/^upi:\/\/pay\?/, ''), link = (SCHEME[app] || 'upi://pay?') + base;

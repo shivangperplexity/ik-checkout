@@ -32,7 +32,8 @@ const whole = (p) => (Math.round(p) % 100 ? (Math.round(p) / 100).toFixed(2) : S
 
 /* ---------------- settings ---------------- */
 
-import { CONVERT_DEFAULTS, convertCfg } from './convert-cfg.js';
+import { CONVERT_DEFAULTS, convertCfg, tierPct } from './convert-cfg.js';
+import { rzpReady, rzpPayLink, rzpLinkStatus, rzpLinkSignatureOk } from './razorpay.js';
 import { codDue } from './partial-cod.js';
 export { CONVERT_DEFAULTS, convertCfg };
 export const discountPct = (env) => convertCfg(env).pct;
@@ -75,7 +76,16 @@ export async function quoteConversion(env, row, pct = discountPct(env), { match 
   const products = paise(o.currentSubtotalPriceSet?.shopMoney?.amount) || total;
   /* whole rupees: "₹80 off, pay ₹319" reads better than ₹79.80; Shopify gets the exact same amount */
   let discount = Math.round((Math.min(products, total) * pct) / 10000) * 100;
-  if (match) {
+  if (match === 'tier') {
+    /* Dec 2026 (owner): the same saving as paying online at checkout (COD fee back + 10% below ₹500 / 15% from ₹500 on
+       the tattoos, GoKwik's tiers) plus ₹20 more, in whole rupees */
+    const c = convertCfg(env);
+    const codFee = (o.shippingLines?.nodes || []).filter((l) => /cod/i.test(l.title || '')).reduce((t, l) => t + paise(l.originalPriceSet?.shopMoney?.amount), 0);
+    const base = Math.min(products, total);
+    const tier = tierPct(c.tiers, base);
+    discount = Math.min(Math.max(0, total - 100), codFee + Math.round((base * tier) / 10000) * 100 + Math.round(c.bonus_rs * 100));
+    pct = Math.round((discount * 100) / Math.max(1, total));
+  } else if (match) {
     /* the same saving as paying online at checkout: the COD fee back + max(10%, ₹50) off the tattoos */
     const codFee = (o.shippingLines?.nodes || []).filter((l) => /cod/i.test(l.title || '')).reduce((t, l) => t + paise(l.originalPriceSet?.shopMoney?.amount), 0);
     discount = Math.min(Math.max(0, total - 100), codFee + Math.max(5000, Math.round(Math.min(products, total) / 1000) * 100));
@@ -130,6 +140,15 @@ export async function handleConvertApi(req, env0, ctx) {
   if (q.fulfilled) return { ok: true, ...base, state: 'booked' };
   if (/^paid|refunded/i.test(q.financial)) return { ok: true, ...base, state: 'paid' };
   const info = { ok: true, ...base, state: 'open', pct: q.pct, total: q.total, discount: q.discount, payable: q.payable, items: q.items, expires_at: st.expires_at };
+  /* a Razorpay Payment Link was made with the offer: show its amount and send the customer there */
+  if (row.convert_link_url && Number(row.convert_payable_paise) > 0) {
+    info.payable = Number(row.convert_payable_paise); info.discount = Math.max(0, q.total - info.payable);
+    if (b.op === 'start') {
+      await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: 'rzp_link', status: 'started', orderName: row.order_name, preview: `pay ${inr(info.payable)} via Razorpay link` });
+      return { ...info, link: row.convert_link_url };
+    }
+    return info;
+  }
   if (b.op !== 'start') return info;
 
   /* start a payment: the quoted amount is fixed on the row, so the return / poll can check it exactly */
@@ -149,10 +168,46 @@ export async function handleConvertApi(req, env0, ctx) {
   return { ...info, txnid, payu };
 }
 
+/** A Payment Link paid? Asks Razorpay (never trusts the browser); completes the conversion once. */
+async function checkLink(env, ctx, row) {
+  if (!row?.convert_link_id || row.converted_at) return { state: row?.converted_at ? 'paid' : 'pending' };
+  const s = await rzpLinkStatus(env, row.convert_link_id);
+  if (s.status !== 'paid' || !(s.amount_paid > 0)) return { state: s.status === 'expired' || s.status === 'cancelled' ? 'expired' : 'pending' };
+  const r = await completeConversion(env, ctx, row, { txnid: `${row.convert_txnid || s.reference_id} ${s.payment_id}`.trim(), amountPaise: s.amount_paid });
+  return { state: r.ok ? 'paid' : 'review', paid: s.amount_paid };
+}
+
+/** Razorpay sends the customer back here after a Payment Link: verify, confirm with Razorpay, then the store page. */
+export async function handleRzpReturn(req, env0, ctx) {
+  const env = await withSettings(env0);
+  const u = new URL(req.url), q = (k) => String(u.searchParams.get(k) || '');
+  const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');
+  const linkId = q('razorpay_payment_link_id');
+  const row = /^plink_[A-Za-z0-9]{6,30}$/.test(linkId) && (await env.DB.prepare('SELECT * FROM orders WHERE convert_link_id=?').bind(linkId).first());
+  if (!row) return page('Payment', 'We could not match this payment. If money was taken, we will confirm on WhatsApp.');
+  const sigOk = await rzpLinkSignatureOk(env, { linkId, referenceId: q('razorpay_payment_link_reference_id'), status: q('razorpay_payment_link_status'), paymentId: q('razorpay_payment_id'), signature: q('razorpay_signature') });
+  let state = 'failed';
+  if (sigOk || row.converted_at) { try { state = (await checkLink(env, ctx, row)).state; } catch (e) { console.error('rzp return', e.message); state = 'review'; } }
+  const k = await payKey(env, row.order_id);
+  return Response.redirect(`${store}/pages/pay?k=${k}&r=${state === 'paid' || state === 'review' ? 'paid' : 'failed'}`, 303);
+}
+
+/** Cron: open Payment Link offers, asked every run so a payment lands even if the customer never comes back. */
+async function sweepLinks(env) {
+  const { results } = await env.DB.prepare(`SELECT * FROM orders WHERE convert_link_id IS NOT NULL AND converted_at IS NULL AND status='placed'
+    AND convert_offer_at>? ORDER BY convert_offer_at LIMIT 40`).bind(now() - 6 * 3600).all();
+  let paid = 0;
+  for (const row of results) {
+    try { const r = await checkLink(env, null, row); if (r.state === 'paid') paid++; } catch (e) { console.error('link sweep', row.order_id, e.message); }
+  }
+  return paid;
+}
+
 /** The page polls while the customer is in their UPI app. Trusts only PayU's verify_payment. */
 async function pollStatus(env, ctx, row, txnid) {
   if (!row) return { state: 'missing' };
   if (row.converted_at) return { state: 'paid', paid: Number(row.paid_paise) || null };
+  if (row.convert_link_id) { try { return await checkLink(env, ctx, row); } catch { return { state: 'pending' }; } }
   if (!/^IKC[A-Z0-9]{6,}$/.test(txnid)) return { state: 'pending' };
   const v = await verifyPayment(env, txnid).catch(() => null);
   if (!v || !['success', 'failure', 'failed', 'bounced', 'usercancelled', 'dropped'].includes(v.status)) return { state: 'pending' };
@@ -268,7 +323,7 @@ async function appendNote(env, orderId, oldNote, line) {
 export async function markPrepaid(env, row, { pct, paidPaise, txnid, line: given, tags = [] }) {
   const orderId = String(row.order_id);
   const gid = `gid://shopify/Order/${orderId}`;
-  const line = given || `COD converted to prepaid via WhatsApp: paid ₹${rupees(paidPaise)} online (${pct}% prepaid discount), PayU txn ${txnid}.`;
+  const line = given || `COD converted to prepaid via WhatsApp: paid ₹${rupees(paidPaise)} online (${pct}% prepaid discount), txn ${txnid}.`;
   let problem = '';
   try { await discountOrder(env, orderId, { pct, paidPaise, note: line }); } catch (e) { problem = String(e.message || e); }
   try { await markPaid(env, orderId); } catch (e) { problem = (problem ? problem + ' | ' : '') + String(e.message || e); }
@@ -302,7 +357,7 @@ export async function completeConversion(env, ctx, row, { txnid, amountPaise }) 
     if (ship.state === 'picked' || ship.state === 'error') issues.push(`Shiprocket: ${ship.note}`);
     if (issues.length) await addTags(env, `gid://shopify/Order/${orderId}`, ['prepaid-needs-attention']).catch(() => {});
     await env.DB.prepare('DELETE FROM wa_pending WHERE order_id=?').bind(orderId).run().catch(() => {});
-    await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: `${pct}% ₹${rupees(amountPaise)}`, status: issues.length ? 'needs_attention' : 'converted', orderName: row.order_name, error: issues.join(' | ').slice(0, 300), preview: `Paid ${inr(amountPaise)} online (${pct}% off), PayU ${txnid}${ship.state === 'rebook' ? '. COD booking cancelled: book it again (prepaid) and print the new label' : ''}` });
+    await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: `${pct}% ₹${rupees(amountPaise)}`, status: issues.length ? 'needs_attention' : 'converted', orderName: row.order_name, error: issues.join(' | ').slice(0, 300), preview: `Paid ${inr(amountPaise)} online (${pct}% off), txn ${txnid}${ship.state === 'rebook' ? '. COD booking cancelled: book it again (prepaid) and print the new label' : ''}` });
     await fireTrigger(env, 'prepaid_paid', { to: row.phone, vars: { name: row.first_name, order: row.order_name, total: rupees(amountPaise) }, orderName: row.order_name });
   })().catch((e) => console.error('convert', e));
   if (ctx?.waitUntil) ctx.waitUntil(job); else await job;
@@ -428,7 +483,7 @@ async function sendCta(env, row, q, link, minutes, until = '') {
   const res = await fetch(`https://graph.facebook.com/v21.0/${env.WA_PHONE_ID}/messages`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.WA_TOKEN}` },
     body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: '91' + row.phone, type: 'interactive',
-      interactive: { type: 'cta_url', body: { text: body }, footer: { text: 'Ink Kulture · secured by PayU' }, action: { name: 'cta_url', parameters: { display_text: `Pay ${inr(q.payable)} now`.slice(0, 20), url: link } } } }),
+      interactive: { type: 'cta_url', body: { text: body }, footer: { text: 'Ink Kulture · secure online payment' }, action: { name: 'cta_url', parameters: { display_text: `Pay ${inr(q.payable)} now`.slice(0, 20), url: link } } } }),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok || j.error) throw new Error(j.error?.message || 'HTTP ' + res.status);
@@ -444,8 +499,22 @@ export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0 }
   const until = expiresAt ? untilText(exp, t) : '';
   await env.DB.prepare('UPDATE orders SET convert_offer_at=?, convert_expires_at=?, convert_pct=? WHERE order_id=?').bind(t, exp, c.pct, row.order_id).run();
   const q = await quoteConversion(env, row, c.pct);
-  if (q.missing || q.cancelled || q.fulfilled || /^paid/i.test(q.financial)) return { skipped: true };
-  const link = await storePayLink(env, row.order_id);
+  /* partly paid in Shopify = GoKwik partial COD even if the advance never reached our row: no offer */
+  if (q.missing || q.cancelled || q.fulfilled || /^paid|partial/i.test(q.financial)) {
+    await env.DB.prepare('UPDATE orders SET convert_expires_at=? WHERE order_id=?').bind(t, row.order_id).run().catch(() => {});
+    return { skipped: true };
+  }
+  let link = await storePayLink(env, row.order_id);
+  if (c.gateway === 'rzp_link') {
+    /* Razorpay Payment Link for exactly this amount, expiring with the offer; the pay page sends the customer to it */
+    if (!rzpReady(env)) throw new Error('Razorpay keys missing: cannot make the pay link');
+    const txnid = `IKL${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+    const l = await rzpPayLink(env, { txnid, paise: q.payable, expireBy: exp, desc: `Ink Kulture order ${row.order_name}: ${inr(q.discount)} off for paying online`,
+      name: row.first_name, phone: row.phone, orderId: row.order_id, callbackUrl: `${env.WORKER_URL}/api/wa/rzp-return` });
+    await env.DB.prepare('UPDATE orders SET convert_txnid=?, convert_pct=?, convert_payable_paise=?, convert_link_id=?, convert_link_url=? WHERE order_id=?')
+      .bind(txnid, q.pct, q.payable, l.id, l.short_url, row.order_id).run();
+    link = l.short_url || link;
+  }
   const lastIn = await env.DB.prepare("SELECT ts FROM messages WHERE phone=? AND direction='in' ORDER BY id DESC LIMIT 1").bind(String(row.phone)).first();
   const { viaG4w } = await import('./whatsapp.js');
   if (lastIn && Number(lastIn.ts) > t - 23 * 3600 && !viaG4w(env) && env.WA_PHONE_ID && env.WA_TOKEN) {
@@ -489,7 +558,9 @@ export async function offerPrepaidConversion(env0) {
   const c = convertCfg(env);
   if (c.mode === 'off') return { offered: 0, skipped: 'off' };
   const t = now();
-  if (c.mode === 'on') return offerAfterOrder(env, c, t);
+  let linkPaid = 0;
+  try { if (rzpReady(env)) linkPaid = await sweepLinks(env); } catch (e) { console.error('sweepLinks', e.message); }
+  if (c.mode === 'on') return { ...(await offerAfterOrder(env, c, t)), link_paid: linkPaid };
   const { results } = await env.DB.prepare(
     `SELECT o.* FROM orders o LEFT JOIN shipments s ON s.order_id=o.order_id AND LENGTH(COALESCE(s.awb,'')) > 0 AND COALESCE(s.status,'')<>'cancelled'
      WHERE s.order_id IS NULL AND o.method='cod' AND o.status='placed' AND o.converted_at IS NULL AND COALESCE(o.advance_paise,0)=0
@@ -523,7 +594,8 @@ async function offerAfterOrder(env, c, t) {
   ).bind(t - c.delay_min * 60, t - 86400).all();
   let n = 0;
   for (const row of results) {
-    const exp = shipBy(env, row.created_at, bc);
+    /* Dec 2026: a fixed window from the moment it is sent (packing waits for it), else until the parcel is due to ship */
+    const exp = c.window_min ? t + c.window_min * 60 : shipBy(env, row.created_at, bc);
     /* claim first, so two cron runs never send twice */
     const claim = await env.DB.prepare('UPDATE orders SET convert_offer_at=? WHERE order_id=? AND convert_offer_at IS NULL RETURNING order_id').bind(t, String(row.order_id)).first();
     if (!claim) continue;

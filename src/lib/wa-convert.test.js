@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { convertCfg, discountOrder, payKey, parseKey } from './wa-convert.js';
 
 test('settings: dashboard wins, legacy env still works, values clamped', () => {
-  assert.deepEqual(convertCfg({ SETTINGS: { convert: { mode: 'on', pct: 90, delay_min: -5, hours: 500 } } }), { mode: 'on', pct: 50, delay_min: 1, hours: 72, minutes: 30, template: 'cod_prepaid_offer_v3', match: true });
+  assert.deepEqual(convertCfg({ SETTINGS: { convert: { mode: 'on', pct: 90, delay_min: -5, hours: 500, match: true, window_min: 0, gateway: 'payu', bonus_rs: 0 } } }),
+    { mode: 'on', pct: 50, delay_min: 1, hours: 72, minutes: 30, template: 'cod_prepaid_offer_v3', match: true, window_min: 0, bonus_rs: 0, tiers: [[0, 10], [500, 15]], gateway: 'payu' });
+  /* Dec 2026 defaults: 60 min after the order, 2 h Razorpay link, checkout tier + ₹20 */
+  const d = convertCfg({ SETTINGS: { convert: { mode: 'on' } } });
+  assert.deepEqual([d.delay_min, d.window_min, d.bonus_rs, d.match, d.gateway], [60, 120, 20, 'tier', 'rzp_link']);
   assert.equal(convertCfg({ SETTINGS: { convert: { mode: 'on', minutes: 2 } } }).minutes, 5);
   assert.equal(convertCfg({ SETTINGS: { convert: { mode: 'on', minutes: 45 } } }).minutes, 45);
   assert.equal(convertCfg({}).mode, 'off');
@@ -55,4 +59,20 @@ test('never commits an edit whose total would not match the payment', async () =
   const st = shopify([{ id: 'a', q: 3, p: 133 }], 399, { fixedPerUnit: true });
   await assert.rejects(discountOrder(env, '1', { pct: 10, paidPaise: 29900, note: 'n' }), /could not make Shopify's total match/);
   assert.equal(st.committed, null);
+});
+
+test('tier: 10% below ₹500, 15% from ₹500 (on the products)', async () => {
+  const { tierPct } = await import('./convert-cfg.js');
+  assert.equal(tierPct(undefined, 49999), 10);
+  assert.equal(tierPct(undefined, 50000), 15);
+  assert.equal(tierPct([[0, 10], [500, 15]], 109800), 15);
+});
+
+test('rzp link return signature: link_id|reference_id|status|payment_id', async () => {
+  const { rzpLinkSignatureOk } = await import('./razorpay.js');
+  const env = { SETTINGS: { pay: { rzp_key_id: 'rzp_test_x', rzp_key_secret: 'sec' } } };
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode('sec'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('plink_1|IKL1|paid|pay_1')))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  assert.equal(await rzpLinkSignatureOk(env, { linkId: 'plink_1', referenceId: 'IKL1', status: 'paid', paymentId: 'pay_1', signature: sig }), true);
+  assert.equal(await rzpLinkSignatureOk(env, { linkId: 'plink_1', referenceId: 'IKL1', status: 'paid', paymentId: 'pay_2', signature: sig }), false);
 });

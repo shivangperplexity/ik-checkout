@@ -190,6 +190,7 @@ function orderOut(o, all) {
     city: o.city, pincode: o.pincode, state: o.state_code, created_at: num(o.created_at), confirmed_at: num(o.confirmed_at) || null, shipped_at: num(o.shipped_at) || null, packed_at: num(o.packed_at) || null, tracking: o.tracking || '',
     risk: r.score, level: r.level,
     advance: num(o.advance_paise) / 100, cod_due: codDue(o) / 100, gk_risk: String(o.gk_risk || '').trim(), gk_reason: o.gk_reason || '',
+    sr_risk: o.sr_risk || '', sr_score: o.sr_score == null ? null : Number(o.sr_score), sr_reason: o.sr_reason || '', sr_addr: o.sr_addr || '',
     /* pay-online offer: paid (converted, with what they paid), or open until convert_expires_at */
     converted: !!o.converted_at, paid_online: o.converted_at ? num(o.paid_paise) / 100 : 0, marked_prepaid: /^manual/.test(String(o.convert_txnid || '')),
     collab: isCollab(o.source_url), otp: !!o.otp_at,
@@ -925,14 +926,16 @@ const ACTIONS = {
   async pack_list(env, b) {
     const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(String).filter(Boolean))].slice(0, 150);
     if (!ids.length) throw new Error('Select at least one order');
-    const [items, rows, fresh, booked] = await Promise.all([packingItems(env, ids), env.DB.prepare(`SELECT order_id, method, packed_at, pincode, city, total_paise, advance_paise, converted_at, status, gk_risk, gk_score FROM orders WHERE order_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all().then((r) => r.results), withSettingsFresh(env), bookedMap(env).catch(() => ({}))]);
+    const [items, rows, fresh, booked] = await Promise.all([packingItems(env, ids), env.DB.prepare(`SELECT order_id, method, packed_at, pincode, city, total_paise, advance_paise, converted_at, convert_expires_at, status, gk_risk, gk_score, sr_risk, sr_score, sr_reason, sr_addr FROM orders WHERE order_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all().then((r) => r.results), withSettingsFresh(env), bookedMap(env).catch(() => ({}))]);
     const cfg = packCfg(fresh.SETTINGS?.shipping?.pack);
     return { ok: true, orders: ids.map((id) => {
       const it = items[id], o = rows.find((r) => String(r.order_id) === id) || {};
       if (!it) return { id, missing: true };
       let parcel = ''; try { parcel = packOrder(it.items, cfg).label; } catch { parcel = ''; }
       const s = booked[id] || null;
-      return { id, name: it.name, first_name: it.first_name, city: it.city || o.city || '', pincode: o.pincode || '', gk_risk: String(o.gk_risk || '').trim(), hold_risk: /high/i.test(String(o.gk_risk || '')) && codDue(o) > 0 && !(num(o.advance_paise) > 0), cod: codDue(o) > 0, advance: num(o.advance_paise) / 100, packed_at: num(o.packed_at) || null, parcel, awb: s ? s.awb : '', courier: s ? s.courier : '', provider: s ? (s.provider || 'shiprocket') : '', addr: it.addr || null,
+      return { id, name: it.name, first_name: it.first_name, city: it.city || o.city || '', pincode: o.pincode || '', gk_risk: String(o.gk_risk || '').trim(), hold_risk: /high/i.test(String(o.gk_risk || '')) && codDue(o) > 0 && !(num(o.advance_paise) > 0), cod: codDue(o) > 0,
+        sr_risk: o.sr_risk || '', sr_score: o.sr_score == null ? null : Number(o.sr_score), sr_reason: o.sr_reason || '', sr_addr: o.sr_addr || '',
+        pay_open_until: o.method === 'cod' && !o.converted_at && num(o.convert_expires_at) > now() ? num(o.convert_expires_at) : null, advance: num(o.advance_paise) / 100, packed_at: num(o.packed_at) || null, parcel, awb: s ? s.awb : '', courier: s ? s.courier : '', provider: s ? (s.provider || 'shiprocket') : '', addr: it.addr || null,
         items: it.items.map((x) => ({ title: x.title, qty: x.quantity, size: x.variantTitle, sku: x.sku, image: x.image })) };
     }) };
   },
@@ -1520,6 +1523,11 @@ const ACTIONS = {
     const { fresh, row, order } = await shipCtx(env, b.id);
     /* GoKwik RTO risk High + plain COD: do not ship (partial COD / prepaid ship anyway). b.force to override. */
     if (!b.force) { const G = await import('./gokwik-dash.js'); if (G.isHighRisk(row)) throw new Error(`${row.order_name}: GoKwik RTO risk High${row.gk_reason ? ' (' + row.gk_reason + ')' : ''}. Not shipped. Ask for prepaid / partial, or cancel.`); }
+    /* Dec 2026: a pay-online link is still open: wait for it (the customer may still pay), unless forced */
+    if (!b.force && row.method === 'cod' && !row.converted_at && num(row.convert_expires_at) > now()) {
+      const { untilText } = await import('./wa-convert.js');
+      throw new Error(`${row.order_name}: pay-online link open till ${untilText(num(row.convert_expires_at))}. Don't pack / ship yet; it books after that (or when they pay).`);
+    }
     fresh.SETTINGS.shipping = { ...fresh.SETTINGS.shipping, sr_fallback_email: fresh.SETTINGS.shipping.sr_fallback_email || fresh.SETTINGS.admin?.email || '' };
     /* carrier: what the button said; bulk booking (no provider) uses Settings > Shipping carriers > default carrier */
     const chosen = !b.auto && (b.provider === 'shipprime' || b.provider === 'shiprocket' || b.provider === 'shadowfax');
