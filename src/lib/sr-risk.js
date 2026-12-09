@@ -21,9 +21,14 @@ export function srRiskOf(o) {
 }
 
 /** One run: the newest Shiprocket orders (2 pages), then orders/show for the ones still missing a score (max 25). */
-export async function syncSrRisk(env, { pages = 2, maxShow = 25 } = {}) {
+export async function syncSrRisk(env, { pages = 2, maxShow = 25, days = 3 } = {}) {
   if (!env.DB || !srConnected(env)) return { skipped: 'not connected' };
-  const since = now() - 3 * 86400;
+  /* once an hour: also back-fill the last 45 days (10 pages), so the score can be checked against delivered / RTO */
+  if (days === 3) {
+    const { claim } = await import('./once.js');
+    if (await claim(env, 'srrisk:backfill:' + Math.floor(now() / 3600), 3600)) { days = 45; pages = 10; }
+  }
+  const since = now() - days * 86400;
   const want = (await env.DB.prepare(`SELECT order_id, order_name FROM orders WHERE created_at>? AND sr_risk_at IS NULL
       AND order_name IS NOT NULL AND status NOT IN ('cancelled','pending_payment','failed','completing')`).bind(since).all()).results;
   if (!want.length) return { checked: 0 };
