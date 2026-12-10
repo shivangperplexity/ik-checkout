@@ -566,7 +566,7 @@ export async function handleConvertGo(req, env0) {
     if (row?.convert_link_url && !row.converted_at) url = row.convert_link_url;
   }
   const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');
-  return Response.redirect(url && /^https:\/\/(rzp\.io|razorpay\.me|pages\.razorpay\.com)\//.test(url) ? url : `${store}/pages/pay?k=${encodeURIComponent(k)}&r=failed`, 303);
+  return new Response(null, { status: 303, headers: { Location: url && /^https:\/\/(rzp\.io|razorpay\.me|pages\.razorpay\.com)\//.test(url) ? url : `${store}/pages/pay?k=${encodeURIComponent(k)}&r=failed` } });
 }
 
 /**
