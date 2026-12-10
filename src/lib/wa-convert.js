@@ -127,6 +127,7 @@ export async function handleConvertApi(req, env0, ctx) {
   const env = await withSettings(env0);
   const orderId = await parseKey(env, b.k);
   if (!orderId) return { ok: false, state: 'invalid', error: 'This link is not valid. Please use the link from your WhatsApp message.' };
+  if (isTestId(orderId)) return testConvertApi(env, orderId, b);
   const st = await offerState(env, orderId);
   const row = st.row;
   if (!b.op || b.op === 'info') await env.DB.prepare('UPDATE orders SET convert_viewed_at=? WHERE order_id=? AND convert_viewed_at IS NULL').bind(now(), String(orderId)).run().catch(() => {});
@@ -526,6 +527,28 @@ export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0 }
   });
 }
 
+const TEST_DDL = 'CREATE TABLE IF NOT EXISTS convert_tests (tid TEXT PRIMARY KEY, order_id TEXT, link_id TEXT, link_url TEXT, pct INT, total BIGINT, payable BIGINT, expires_at BIGINT, created_at BIGINT)';
+/** Test ids start with 99 and have 16+ digits; Shopify order ids are 13-14 digits. */
+export const isTestId = (id) => /^99\d{14,23}$/.test(String(id || ''));
+
+/** The store pay page for a TEST offer: shows the quoted order and sends to the test Razorpay link. Writes nothing. */
+async function testConvertApi(env, tid, b) {
+  const tr = await env.DB.prepare('SELECT * FROM convert_tests WHERE tid=?').bind(String(tid)).first().catch(() => null);
+  if (!tr) return { ok: true, state: 'invalid' };
+  const row = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(String(tr.order_id)).first();
+  const base = { order: `${row?.order_name || ''} (TEST)`, name: row?.first_name || '' };
+  if (b.op === 'status' || b.op === 'info' || !b.op) {
+    const s = await rzpLinkStatus(env, tr.link_id).catch(() => null);
+    if (s?.status === 'paid') return { ok: true, ...base, state: 'paid' };
+    if (b.op === 'status') return { ok: true, ...base, state: 'pending' };
+  }
+  if (now() > Number(tr.expires_at)) return { ok: true, ...base, state: 'expired' };
+  let items = [];
+  try { items = row ? (await quoteConversion(env, row, Number(tr.pct))).items || [] : []; } catch { /* items are optional */ }
+  const info = { ok: true, ...base, state: 'open', pct: Number(tr.pct), total: Number(tr.total), payable: Number(tr.payable), discount: Number(tr.total) - Number(tr.payable), items, expires_at: Number(tr.expires_at) };
+  return b.op === 'start' ? { ...info, link: tr.link_url } : info;
+}
+
 /**
  * Dec 2026 (owner): a TEST of the offer to the owner's own WhatsApp. Quotes a recent plain COD order (read only: the
  * order row and Shopify are not changed), makes a real Razorpay Payment Link for that amount (expires with the offer
@@ -548,10 +571,17 @@ export async function sendTestOffer(env0, { to, order = '' } = {}) {
   const txnid = `IKT${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
   const l = await rzpPayLink(env, { txnid, paise: q.payable, expireBy: exp, desc: `TEST - Ink Kulture order ${row.order_name}: ${inr(q.discount)} off for paying online`,
     name: 'Test', phone, orderId: `TEST-${row.order_id}`, callbackUrl: String(env.STORE_URL || 'https://www.inkkulture.in') });
-  const text = `[TEST] Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\nThis offer is valid till ${untilText(exp, t)}, before your parcel ships. Prepaid orders are packed and shipped first.\n\nPay ${inr(q.payable)} now: ${l.short_url}`;
+  /* the branded page on the store (inkkulture.in/pages/pay), keyed by a test id that is never a Shopify order id */
+  const tid = `99${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
+  await env.DB.prepare(TEST_DDL).run();
+  await env.DB.prepare('INSERT INTO convert_tests (tid, order_id, link_id, link_url, pct, total, payable, expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(tid, String(row.order_id), l.id, l.short_url, q.pct, q.total, q.payable, exp, t).run();
+  const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');
+  const payUrl = `${store}/pages/pay?k=${await payKey(env, tid)}`;
+  const text = `[TEST] Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\nThis offer is valid till ${untilText(exp, t)}, before your parcel ships. Prepaid orders are packed and shipped first.\n\nPay ${inr(q.payable)} now: ${payUrl}`;
   const r = await sendText(env, '91' + phone, text);
   await logMsg(env, { direction: 'out', phone, trigger: 'cod_to_prepaid', template: 'test (rzp link)', status: r?.ok ? 'sent' : 'failed', wamid: r?.id || '', orderName: row.order_name, preview: text }).catch(() => {});
-  return { ok: true, sent: !!r?.ok, error: r?.error || '', link: l.short_url, link_id: l.id, order: row.order_name, total: q.total, discount: q.discount, payable: q.payable, expires_at: exp };
+  return { ok: true, sent: !!r?.ok, error: r?.error || '', link: payUrl, rzp_link: l.short_url, link_id: l.id, order: row.order_name, total: q.total, discount: q.discount, payable: q.payable, expires_at: exp };
 }
 
 /**
