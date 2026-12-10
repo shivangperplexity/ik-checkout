@@ -527,6 +527,34 @@ export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0 }
 }
 
 /**
+ * Dec 2026 (owner): a TEST of the offer to the owner's own WhatsApp. Quotes a recent plain COD order (read only: the
+ * order row and Shopify are not changed), makes a real Razorpay Payment Link for that amount (expires with the offer
+ * window) and sends the offer text with the link to `to`. The link is not stored on the order, so paying it never
+ * marks the real order paid.
+ */
+export async function sendTestOffer(env0, { to, order = '' } = {}) {
+  const env = await withSettings(env0);
+  const c = convertCfg(env);
+  const phone = String(to || '').replace(/\D/g, '').slice(-10);
+  if (phone.length !== 10) throw new Error('Enter a 10-digit number for the test');
+  if (!rzpReady(env)) throw new Error('Razorpay keys missing: cannot make the pay link');
+  const row = order
+    ? await env.DB.prepare('SELECT * FROM orders WHERE order_name=?').bind(String(order)).first()
+    : await env.DB.prepare("SELECT * FROM orders WHERE method='cod' AND COALESCE(advance_paise,0)=0 AND status<>'cancelled' AND order_id IS NOT NULL ORDER BY created_at DESC LIMIT 1").first();
+  if (!row) throw new Error('No COD order to quote');
+  const q = await quoteConversion(env, row, c.pct);
+  if (q.missing) throw new Error('Order not found in Shopify');
+  const t = now(), exp = t + (c.window_min || 120) * 60;
+  const txnid = `IKT${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+  const l = await rzpPayLink(env, { txnid, paise: q.payable, expireBy: exp, desc: `TEST - Ink Kulture order ${row.order_name}: ${inr(q.discount)} off for paying online`,
+    name: 'Test', phone, orderId: `TEST-${row.order_id}`, callbackUrl: String(env.STORE_URL || 'https://www.inkkulture.in') });
+  const text = `[TEST] Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\nThis offer is valid till ${untilText(exp, t)}, before your parcel ships. Prepaid orders are packed and shipped first.\n\nPay ${inr(q.payable)} now: ${l.short_url}`;
+  const r = await sendText(env, '91' + phone, text);
+  await logMsg(env, { direction: 'out', phone, trigger: 'cod_to_prepaid', template: 'test (rzp link)', status: r?.ok ? 'sent' : 'failed', wamid: r?.id || '', orderName: row.order_name, preview: text }).catch(() => {});
+  return { ok: !!r?.ok, sent: !!r?.ok, error: r?.error || '', link: l.short_url, link_id: l.id, order: row.order_name, total: q.total, discount: q.discount, payable: q.payable, expires_at: exp };
+}
+
+/**
  * Right after the customer confirms (or corrects) their delivery address: offer pay-online for `minutes`, once per
  * order. Skips orders that are not plain COD, already paid / offered, cancelled or booked. Never throws.
  */
