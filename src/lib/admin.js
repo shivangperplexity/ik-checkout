@@ -1038,7 +1038,18 @@ const ACTIONS = {
     const q = await Q.enqueue(env, out.sent);
     return { ok: true, ...out, queued: q.queued, already: q.already, first_at: q.first_at, last_at: q.last_at };
   },
-  async nudge_queue(env, b) { const Q = await import('./nudge-queue.js'); if (b && b.stop) await Q.clearQueue(env); return { ok: true, ...(await Q.queueState(env)) }; },
+  async nudge_queue(env, b) { const Q = await import('./nudge-queue.js'); if (b && b.stop) await Q.clearQueue(env, 'nudge'); return { ok: true, ...(await Q.queueState(env)) }; },
+  /** Promo blast (lib/promo-blast.js): {start:true} queues every never-ordered number, {stop:true} stops it, {} = status. */
+  async promo_blast(env, b) {
+    const Q = await import('./nudge-queue.js');
+    const P = await import('./promo-blast.js');
+    let started = null;
+    if (b && b.stop) await Q.clearQueue(env, 'promo');
+    if (b && b.start) started = await P.startPromo(env, { limit: Number(b.limit) || 5000 });
+    if (b && b.count) return { ok: true, audience: (await P.audience(env)).length };
+    const sent = await env.DB.prepare("SELECT template, COUNT(*) AS n FROM messages WHERE trigger='promo_blast' AND direction='out' GROUP BY template").all().catch(() => ({ results: [] }));
+    return { ok: true, started, ...(await Q.queueState(env, 'promo')), sent: sent.results || [] };
+  },
   /* Incomplete address (lib/addr-ask.js): edit it, ask the customer to type it in the chat, see the reply */
   async addr_edit(env, b) { const A = await import('./addr-ask.js'); return A.adminEditAddress(await withSettingsFresh(env), String(b.id || ''), b.address || {}); },
   async addr_ask(env, b) { const A = await import('./addr-ask.js'); const { withSettings } = await import('./settings.js'); return A.askAddress(await withSettings(await withSettingsFresh(env)), String(b.id || '')); },
