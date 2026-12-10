@@ -679,10 +679,12 @@ export async function handle(req, env0, ctx) {
     if (path === '/api/cron-q') {
       if (!env.CRON_SECRET || req.headers.get('Authorization') !== `Bearer ${env.CRON_SECRET}`) return json({ error: 'unauthorized' }, 401);
       const Q = await import('./nudge-queue.js');
-      const r = await Q.processQueue(env, async (e, phone) => {
+      const r = await Q.processQueue(env, async (e, phone, kind) => {
         const { action } = await import('./admin.js');
         const { withSettings } = await import('./settings.js');
-        return action('nudge')(await withSettings(e), { phone });
+        let avoid = '';
+        if (kind === 'gk_renudge') { const W = await import('./abandon-watch.js'); avoid = (await W.history(e, phone)).last_template; }
+        return action('nudge')(await withSettings(e), { phone, avoid });
       }).catch((e) => ({ error: String(e.message || e) }));
       if (r.sent || r.error) console.log('nudge queue', JSON.stringify(r));
       return json({ ok: true, ...r });

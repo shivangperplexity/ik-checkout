@@ -1209,7 +1209,14 @@ const ACTIONS = {
     const its = gk?.items?.length ? gk.items.map((i) => (i.q > 1 ? i.q + ' x ' : '') + i.title.replace(/ - [\d.]+ ?×.*$/, '')) : JSON.parse(l?.cart_json || '[]').map((i) => i.title || i.name).filter(Boolean);
     if (its.length) items = its.slice(0, 3).join(', ').slice(0, 120) + (its.length > 3 ? ' +' + (its.length - 3) + ' more' : '');
     const nm = String((gk?.name || '').split(' ')[0] || '') || name;
-    const r = await fireTrigger(env, 'abandoned_cart', { to: phone, vars: { name: nm, items, link: gk?.link || await cartLink(env, phone) }, force: true });
+    /* the watcher's second nudge (lib/abandon-watch.js): a different wording from the one they already got */
+    let template = '';
+    if (b.avoid) {
+      const { triggerConfig } = await import('./settings.js');
+      const vs = (triggerConfig(env, 'abandoned_cart').variants || []).filter((x) => x && x !== b.avoid);
+      if (vs.length) template = vs[Number(phone.slice(-4)) % vs.length];
+    }
+    const r = await fireTrigger(env, 'abandoned_cart', { to: phone, vars: { name: nm, items, link: gk?.link || await cartLink(env, phone) }, force: true, template });
     if (r.skipped) throw new Error(r.skipped === 'nowa' ? 'WhatsApp is not connected yet' : r.skipped === 'optout' ? 'This customer replied STOP to WhatsApp offers' : r.skipped === 'nophone' ? 'No phone' : 'Not sent: ' + r.skipped);
     if (!r.ok) throw new Error('WhatsApp refused it: ' + (r.error || 'see the message log'));
     if (l) await env.DB.prepare('UPDATE leads SET nudged_at=? WHERE phone=?').bind(now(), phone).run();
