@@ -765,6 +765,8 @@ export async function handle(req, env0, ctx) {
         if (!(await rateLimit(env, 'cv:' + ip, 120))) res = json({ ok: false, error: 'Too many attempts, please try again later' }, 429);
         else { const { handleConvertApi } = await import('./wa-convert.js'); res = json(await handleConvertApi(req, env, ctx)); }
       }
+      /* the store pay page posts a form here when it has no direct link handling: 303 to the Razorpay Payment Link */
+      else if (path === '/api/convert/go' && req.method === 'POST') { const { handleConvertGo } = await import('./wa-convert.js'); res = await handleConvertGo(req, env); }
       /* storefront: track page, tickets, delivery date, floating assistant (lib/site.js) */
       else if (path.startsWith('/api/site/')) { const { handleSite } = await import('./site.js'); res = await handleSite(req, env); }
       else res = json({ error: 'not found' }, 404);

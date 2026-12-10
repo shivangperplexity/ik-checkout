@@ -146,7 +146,7 @@ export async function handleConvertApi(req, env0, ctx) {
     info.payable = Number(row.convert_payable_paise); info.discount = Math.max(0, q.total - info.payable);
     if (b.op === 'start') {
       await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: 'rzp_link', status: 'started', orderName: row.order_name, preview: `pay ${inr(info.payable)} via Razorpay link` });
-      return { ...info, link: row.convert_link_url };
+      return { ...info, link: row.convert_link_url, payu: goForm(env, b.k) };
     }
     return info;
   }
@@ -546,7 +546,27 @@ async function testConvertApi(env, tid, b) {
   let items = [];
   try { items = row ? (await quoteConversion(env, row, Number(tr.pct))).items || [] : []; } catch { /* items are optional */ }
   const info = { ok: true, ...base, state: 'open', pct: Number(tr.pct), total: Number(tr.total), payable: Number(tr.payable), discount: Number(tr.total) - Number(tr.payable), items, expires_at: Number(tr.expires_at) };
-  return b.op === 'start' ? { ...info, link: tr.link_url } : info;
+  return b.op === 'start' ? { ...info, link: tr.link_url, payu: goForm(env, b.k) } : info;
+}
+
+/** The live store page only knows PayU forms: a POST form to /api/convert/go, which 303s to the Razorpay link. */
+const goForm = (env, k) => ({ action: `${String(env.WORKER_URL || 'https://ik-checkout.vercel.app').replace(/\/$/, '')}/api/convert/go`, fields: { k: String(k) } });
+
+export async function handleConvertGo(req, env0) {
+  const env = await withSettings(env0);
+  const f = await req.formData().catch(() => null);
+  const k = String(f?.get('k') || '');
+  const id = await parseKey(env, k);
+  let url = '';
+  if (id && isTestId(id)) {
+    const tr = await env.DB.prepare('SELECT link_url, expires_at FROM convert_tests WHERE tid=?').bind(String(id)).first().catch(() => null);
+    if (tr && now() <= Number(tr.expires_at)) url = tr.link_url;
+  } else if (id) {
+    const row = await env.DB.prepare('SELECT convert_link_url, converted_at FROM orders WHERE order_id=?').bind(String(id)).first();
+    if (row?.convert_link_url && !row.converted_at) url = row.convert_link_url;
+  }
+  const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');
+  return Response.redirect(url && /^https:\/\/(rzp\.io|razorpay\.me|pages\.razorpay\.com)\//.test(url) ? url : `${store}/pages/pay?k=${encodeURIComponent(k)}&r=failed`, 303);
 }
 
 /**
