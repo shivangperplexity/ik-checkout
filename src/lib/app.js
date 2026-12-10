@@ -679,6 +679,12 @@ export async function handle(req, env0, ctx) {
     if (path === '/api/cron-q') {
       if (!env.CRON_SECRET || req.headers.get('Authorization') !== `Bearer ${env.CRON_SECRET}`) return json({ error: 'unauthorized' }, 401);
       const Q = await import('./nudge-queue.js');
+      /* promo blast lane (lib/promo-blast.js) runs alongside, on its own ~5 min clock */
+      const pr = Q.processQueue(env, async (e, phone) => {
+        const { withSettings } = await import('./settings.js');
+        const { sendPromo } = await import('./promo-blast.js');
+        return sendPromo(await withSettings(e), phone);
+      }, 'promo').then((x) => { if (x.sent || x.waiting) console.log('promo queue', JSON.stringify(x)); return x; }).catch((e) => ({ error: String(e.message || e) }));
       const r = await Q.processQueue(env, async (e, phone, kind) => {
         const { action } = await import('./admin.js');
         const { withSettings } = await import('./settings.js');
@@ -687,7 +693,7 @@ export async function handle(req, env0, ctx) {
         return action('nudge')(await withSettings(e), { phone, avoid });
       }).catch((e) => ({ error: String(e.message || e) }));
       if (r.sent || r.error) console.log('nudge queue', JSON.stringify(r));
-      return json({ ok: true, ...r });
+      return json({ ok: true, ...r, promo: await pr });
     }
 
     if (path.startsWith('/api/')) {

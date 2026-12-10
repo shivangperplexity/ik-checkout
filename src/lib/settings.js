@@ -31,6 +31,9 @@ export const TRIGGERS = {
   partial_paid: { label: 'Partial COD advance received', to: 'Customer', when: 'Right after the ₹99 (advance) is paid for a partial COD order', vars: ['name', 'order', 'total'], def: 'order_paid', on: true },
   prepaid_paid: { label: 'Prepaid order confirmed', to: 'Customer', when: 'Right after a successful UPI / card payment', vars: ['name', 'order', 'total', 'items', 'edd'], def: 'order_paid_v2', fallback: 'order_paid', replaces: ['order_paid'], urlParam: 'trackkey', on: true },
   order_shipped: { label: 'Order shipped', to: 'Customer', when: 'When you mark an order shipped in this dashboard', vars: ['name', 'order', 'courier', 'tracking'], def: 'order_shipped', on: false },
+  /* 10 Dec 2026 (owner): WhatsApp offer to everyone who never ordered (lib/promo-blast.js), one every ~5 min */
+  promo_blast: { label: 'Promo blast (product + offer)', to: 'Customers who never ordered', when: 'Queued by the promo blast, one every ~5 min (9 am - 10 pm)', vars: ['name'], media: true, marketing: true, def: 'ik_promo_v1_p', fallback: 'ik_promo_v2_p', on: false,
+    variants: ['ik_promo_v1_p', 'ik_promo_v2_p', 'ik_promo_v3_p', 'ik_promo_v4_p', 'ik_promo_v5_p'] },
   abandoned_cart: { label: 'Abandoned checkout nudge', to: 'Customer (phone captured, no order)', when: '10 minutes after a GoKwik cart is left (GoKwik fetch carts only)', vars: ['name', 'items', 'link'], media: true, marketing: true, def: 'checkout_reminder_offer', fallback: 'checkout_reminder_commitment', on: false,
     /* One of these is picked per phone per day. checkout_reminder_regret and checkout_reminder_overthink are
        approved too but left out (they lean on a how-long-it-lasts joke); add either name back to use them. */
