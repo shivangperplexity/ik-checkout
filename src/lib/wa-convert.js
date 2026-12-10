@@ -551,7 +551,7 @@ export async function sendTestOffer(env0, { to, order = '' } = {}) {
   const text = `[TEST] Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\nThis offer is valid till ${untilText(exp, t)}, before your parcel ships. Prepaid orders are packed and shipped first.\n\nPay ${inr(q.payable)} now: ${l.short_url}`;
   const r = await sendText(env, '91' + phone, text);
   await logMsg(env, { direction: 'out', phone, trigger: 'cod_to_prepaid', template: 'test (rzp link)', status: r?.ok ? 'sent' : 'failed', wamid: r?.id || '', orderName: row.order_name, preview: text }).catch(() => {});
-  return { ok: !!r?.ok, sent: !!r?.ok, error: r?.error || '', link: l.short_url, link_id: l.id, order: row.order_name, total: q.total, discount: q.discount, payable: q.payable, expires_at: exp };
+  return { ok: true, sent: !!r?.ok, error: r?.error || '', link: l.short_url, link_id: l.id, order: row.order_name, total: q.total, discount: q.discount, payable: q.payable, expires_at: exp };
 }
 
 /**
