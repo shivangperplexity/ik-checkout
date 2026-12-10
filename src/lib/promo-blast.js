@@ -22,12 +22,19 @@ export async function audience(env) {
   return rows.map((r) => r.phone);
 }
 
-/** Queue the whole audience in the promo lane (phones already waiting are skipped). */
+/** Queue the whole audience in the promo lane in one statement (phones already waiting are skipped).
+    Spacing ~5 min with +/- 1 min jitter; the queue also keeps >= ~5 min after each real send. */
 export async function startPromo(env, { limit = 5000 } = {}) {
   const Q = await import('./nudge-queue.js');
+  await Q.queueState(env, 'promo');   /* creates the table if needed */
   const phones = (await audience(env)).slice(0, limit);
-  const q = await Q.enqueue(env, phones, 'promo');
-  return { audience: phones.length, ...q };
+  if (!phones.length) return { audience: 0, queued: 0 };
+  const t = now();
+  await env.DB.prepare(`INSERT INTO nudge_q (phone, kind, due_at, status, created_at)
+      SELECT x.phone, 'promo', ? + (x.n - 1) * 300 + FLOOR(RANDOM() * 120 - 60)::bigint * (CASE WHEN x.n > 1 THEN 1 ELSE 0 END), 'pending', ?
+      FROM unnest(?::text[]) WITH ORDINALITY AS x(phone, n)
+      WHERE NOT EXISTS (SELECT 1 FROM nudge_q q WHERE q.phone = x.phone AND q.kind = 'promo' AND q.status = 'pending')`).bind(t, t, phones).run();
+  return { audience: phones.length, ...(await Q.queueState(env, 'promo')) };
 }
 
 async function approved(env) {

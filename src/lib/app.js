@@ -679,7 +679,12 @@ export async function handle(req, env0, ctx) {
     if (path === '/api/cron-q') {
       if (!env.CRON_SECRET || req.headers.get('Authorization') !== `Bearer ${env.CRON_SECRET}`) return json({ error: 'unauthorized' }, 401);
       const Q = await import('./nudge-queue.js');
-      /* promo blast lane (lib/promo-blast.js) runs alongside, on its own ~5 min clock */
+      /* promo blast lane (lib/promo-blast.js) runs alongside, on its own ~5 min clock.
+         10 Dec 2026 (owner): queue everyone once, as soon as this is live; sends wait for template approval. */
+      try {
+        const { claim } = await import('./once.js');
+        if (await claim(env, 'promo:autostart:20261210', 30 * 86400)) { const P = await import('./promo-blast.js'); console.log('promo start', JSON.stringify(await P.startPromo(env))); }
+      } catch (e) { console.log('promo start failed', String(e.message || e)); }
       const pr = Q.processQueue(env, async (e, phone) => {
         const { withSettings } = await import('./settings.js');
         const { sendPromo } = await import('./promo-blast.js');
