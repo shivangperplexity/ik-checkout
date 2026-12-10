@@ -5,7 +5,8 @@
  * No sends between 10 pm and 9 am IST: the queue waits, and the 10 min gap still holds after the pause.
  */
 const now = () => Math.floor(Date.now() / 1000);
-export const GAP = 600, JITTER = 25;
+/* 10 Dec 2026 (owner, WhatsApp-only day): 5 min apart (was 10), still far from a burst */
+export const GAP = 300, JITTER = 25;
 const jit = () => Math.round((Math.random() * 2 - 1) * JITTER);
 const quiet = (t = Date.now()) => { const h = new Date(t + 19800000).getUTCHours(); return h < 9 || h >= 22; };
 
@@ -42,7 +43,13 @@ export async function clearQueue(env) {
 }
 
 /** Still worth a nudge: no order since, and no abandoned-cart message sent meanwhile. */
-async function stillDue(env, phone) {
+async function stillDue(env, phone, kind = 'gk_abandoned') {
+  /* the watcher's retry / high-intent re-nudge (lib/abandon-watch.js): re-checked with the same rule just before sending */
+  if (kind === 'gk_retry' || kind === 'gk_renudge') {
+    const { dueKind } = await import('./abandon-watch.js');
+    const d = await dueKind(env, phone);
+    return d.kind === kind ? '' : (d.why || 'not due');
+  }
   const ordered = await env.DB.prepare('SELECT 1 FROM orders WHERE phone=? AND created_at>? LIMIT 1').bind(phone, now() - 9 * 86400).first().catch(() => null);
   if (ordered) return 'ordered';
   const was = await env.DB.prepare("SELECT 1 FROM messages WHERE phone=? AND trigger IN ('abandoned_cart','abandoned_blast') AND direction='out' AND COALESCE(status,'') NOT IN ('failed','skipped') LIMIT 1").bind(phone).first().catch(() => null);
@@ -53,18 +60,18 @@ async function stillDue(env, phone) {
 export async function processQueue(env, send) {
   await ensure(env);
   for (let guard = 0; guard < 20; guard++) {
-    const it = await env.DB.prepare("SELECT id, phone, due_at FROM nudge_q WHERE status='pending' ORDER BY due_at, id LIMIT 1").first().catch(() => null);
+    const it = await env.DB.prepare("SELECT id, phone, kind, due_at FROM nudge_q WHERE status='pending' ORDER BY due_at, id LIMIT 1").first().catch(() => null);
     if (!it) return { idle: true };
     const wait = Number(it.due_at) - now();
     if (wait > 50) return { next_in: wait };
     if (quiet()) return { quiet: true };
     const { claim } = await import('./once.js');
     if (!(await claim(env, `nq:${it.id}`, 120))) return { busy: true };
-    const why = await stillDue(env, it.phone);
+    const why = await stillDue(env, it.phone, it.kind || 'gk_abandoned');
     if (why) { await env.DB.prepare("UPDATE nudge_q SET status='skipped', note=? WHERE id=?").bind(why, it.id).run(); continue; }   /* skips cost no gap */
     if (wait > 0) await new Promise((ok) => setTimeout(ok, wait * 1000));
     let status = 'sent', note = '';
-    try { await send(env, it.phone); } catch (e) { status = 'failed'; note = String(e.message || e).slice(0, 200); }
+    try { await send(env, it.phone, it.kind || 'gk_abandoned'); } catch (e) { status = 'failed'; note = String(e.message || e).slice(0, 200); }
     await env.DB.prepare('UPDATE nudge_q SET status=?, note=?, sent_at=? WHERE id=?').bind(status, note, now(), it.id).run();
     /* the gap holds even after a quiet-hours pause or a slow run: push the next one to >= 10 min from now */
     const nx = await env.DB.prepare("SELECT id, due_at FROM nudge_q WHERE status='pending' ORDER BY due_at, id LIMIT 1").first().catch(() => null);
