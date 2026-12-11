@@ -512,7 +512,7 @@ async function sendCta(env, row, q, link, minutes, until = '') {
 }
 
 /** One order: quote, open the window, send (in-chat when we can, else the template). */
-export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0, force = false } = {}) {
+export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0, force = false, templateOnly = false } = {}) {
   const t = now();
   const exp = expiresAt || t + c.minutes * 60;
   const minutes = Math.max(5, Math.round((exp - t) / 60));
@@ -537,7 +537,7 @@ export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0, 
   }
   const lastIn = await env.DB.prepare("SELECT ts FROM messages WHERE phone=? AND direction='in' ORDER BY id DESC LIMIT 1").bind(String(row.phone)).first();
   const { viaG4w } = await import('./whatsapp.js');
-  if (lastIn && Number(lastIn.ts) > t - 23 * 3600 && !viaG4w(env) && env.WA_PHONE_ID && env.WA_TOKEN) {
+  if (!templateOnly && lastIn && Number(lastIn.ts) > t - 23 * 3600 && !viaG4w(env) && env.WA_PHONE_ID && env.WA_TOKEN) {
     try { return await sendCta(env, { ...row, convert_pct: c.pct }, q, link, minutes, until); } catch (e) { console.error('convert cta', e.message); /* template below */ }
   }
   return fireTrigger(env, 'cod_to_prepaid', {
@@ -753,7 +753,7 @@ export async function bulkOffer(env0, ids, { until, dry = false } = {}) {
     if (Date.now() - start > 40000) break;
     const claim = await env.DB.prepare('UPDATE orders SET convert_offer_at=? WHERE order_id=? AND (convert_offer_at IS NULL OR convert_offer_at < ?) RETURNING order_id').bind(t, String(r.order_id), t - 6 * 3600).first();
     if (!claim) continue;
-    try { const x = await sendOffer(env, r, c, { expiresAt: exp, force: true }); if (x?.skipped) skipped++; else if (x?.ok === false) failed++; else sent++; }
+    try { const x = await sendOffer(env, r, c, { expiresAt: exp, force: true, templateOnly: true }); if (x?.skipped) skipped++; else if (x?.ok === false) failed++; else sent++; }
     catch (e) { failed++; console.error('bulkOffer', r.order_id, e.message); }
   }
   const left = rows.length - sent - skipped - failed;
