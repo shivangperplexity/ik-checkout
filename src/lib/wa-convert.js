@@ -147,7 +147,7 @@ export async function handleConvertApi(req, env0, ctx) {
     if (b.op === 'start') {
       await env.DB.prepare('UPDATE orders SET convert_started_at=COALESCE(convert_started_at,?) WHERE order_id=?').bind(now(), orderId).run();
       await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: 'rzp_checkout', status: 'started', orderName: row.order_name, preview: `pay ${inr(info.payable)} via Razorpay` });
-      const checkout = await embedOrder(env, { receipt: rcpt(orderId), paise: info.payable, desc: `Order ${row.order_name}: ${inr(info.discount)} off for paying online`, phone: row.phone, name: row.first_name, notes: { order_id: String(orderId) } });
+      const checkout = await embedOrder(env, { receipt: rcpt(orderId), paise: info.payable, desc: `Order ${row.order_name}: ${inr(info.discount)} off for paying online`, phone: row.phone, name: row.first_name, email: row.email, notes: { order_id: String(orderId) } });
       return { ...info, checkout, link: row.convert_link_url, payu: goForm(env, b.k) };
     }
     if (b.op === 'paid') {
@@ -568,19 +568,19 @@ async function testConvertApi(env, tid, b) {
   try { items = row ? (await quoteConversion(env, row, Number(tr.pct))).items || [] : []; } catch { /* items are optional */ }
   const info = { ok: true, ...base, state: 'open', pct: Number(tr.pct), total: Number(tr.total), payable: Number(tr.payable), discount: Number(tr.total) - Number(tr.payable), items, expires_at: Number(tr.expires_at) };
   if (b.op !== 'start') return info;
-  const checkout = await embedOrder(env, { receipt: rcpt(tid), paise: info.payable, desc: `TEST - order ${row?.order_name || ''}: ${inr(info.discount)} off for paying online`, phone: '', name: '', notes: { test: String(tid) } });
+  const checkout = await embedOrder(env, { receipt: rcpt(tid), paise: info.payable, desc: `TEST - order ${row?.order_name || ''}: ${inr(info.discount)} off for paying online`, phone: tr.phone || '', name: '', notes: { test: String(tid) } });
   return { ...info, checkout, link: tr.link_url, payu: goForm(env, b.k) };
 }
 
 /* Embedded Razorpay Checkout (Dec 2026, owner: pay on inkkulture.in itself, no Razorpay page). One receipt per offer,
  * so the sweep / status poll can find a payment by receipt even if the customer closed the page. */
 const rcpt = (id) => `IKR-${id}`;
-async function embedOrder(env, { receipt, paise: amt, desc, phone, name, notes }) {
+async function embedOrder(env, { receipt, paise: amt, desc, phone, name, email = '', notes }) {
   try {
     const o = await rzp(env, 'POST', '/orders', { amount: Math.round(amt), currency: 'INR', receipt, payment_capture: 1, notes: { kind: 'cod_to_prepaid', ...notes } });
     const ph = String(phone || '').replace(/\D/g, '').slice(-10);
     return { key: rzpKeyId(env), order_id: o.id, amount: o.amount, currency: 'INR', name: 'Ink Kulture', description: String(desc).slice(0, 250),
-      prefill: { ...(ph.length === 10 ? { contact: '+91' + ph } : {}), ...(name ? { name: String(name) } : {}) } };
+      prefill: { ...(ph.length === 10 ? { contact: '+91' + ph, email: String(email || `orders+${ph}@inkkulture.in`) } : {}), ...(name ? { name: String(name) } : {}) } };
   } catch (e) { console.error('embed order', receipt, e.message); return null; }
 }
 /** The page's Checkout success: the signature, then Razorpay's own answer for that order, must match our receipt. */
@@ -638,8 +638,9 @@ export async function sendTestOffer(env0, { to, order = '' } = {}) {
   const l = await rzpPayLink(env, { txnid, paise: q.payable, expireBy: exp, desc: `TEST - Ink Kulture order ${row.order_name}: ${inr(q.discount)} off for paying online`,
     name: 'Test', phone, orderId: `TEST-${row.order_id}`, callbackUrl: payUrl });
   await env.DB.prepare(TEST_DDL).run();
-  await env.DB.prepare('INSERT INTO convert_tests (tid, order_id, link_id, link_url, pct, total, payable, expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-    .bind(tid, String(row.order_id), l.id, l.short_url, q.pct, q.total, q.payable, exp, t).run();
+  await env.DB.prepare('ALTER TABLE convert_tests ADD COLUMN IF NOT EXISTS phone TEXT').run();
+  await env.DB.prepare('INSERT INTO convert_tests (tid, order_id, link_id, link_url, pct, total, payable, expires_at, created_at, phone) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .bind(tid, String(row.order_id), l.id, l.short_url, q.pct, q.total, q.payable, exp, t, phone).run();
   const text = `[TEST] Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\nThis offer is valid till ${untilText(exp, t)}, before your parcel ships. Prepaid orders are packed and shipped first.\n\nPay ${inr(q.payable)} now: ${payUrl}`;
   const r = await sendText(env, '91' + phone, text);
   await logMsg(env, { direction: 'out', phone, trigger: 'cod_to_prepaid', template: 'test (rzp link)', status: r?.ok ? 'sent' : 'failed', wamid: r?.id || '', orderName: row.order_name, preview: text }).catch(() => {});
