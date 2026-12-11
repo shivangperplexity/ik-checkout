@@ -73,6 +73,7 @@
     api({ k: K, op: 'start', upi: app !== 'web' }).then(function (r) {
       if (states(r)) return;
       txn = r.txnid || '';
+      if (r.checkout) { embed(r); return; }
       if (r.link) { location.href = r.link; return; }
       if (r.upi && app !== 'web') {
         /* the chosen app's own link (needed on iPhone); "Other UPI app" opens the phone's UPI chooser */
@@ -86,6 +87,33 @@
       }
       draw(D); err('Could not start the payment. Please try again.');
     }).catch(function () { draw(D); err('Network problem. Please try again.'); });
+  }
+  /* Razorpay Checkout opens as a popup on this page; the Razorpay page is only a fallback if its script cannot load */
+  function rzpJs() {
+    return new Promise(function (ok, no) {
+      if (window.Razorpay) return ok();
+      var s = document.createElement('script'); s.src = 'https://checkout.razorpay.com/v1/checkout.js'; s.onload = ok; s.onerror = no; document.head.appendChild(s);
+      setTimeout(no, 8000);
+    });
+  }
+  function embed(r) {
+    rzpJs().then(function () {
+      var o = r.checkout;
+      var rz = new window.Razorpay({ key: o.key, order_id: o.order_id, amount: o.amount, currency: o.currency, name: o.name, description: o.description, prefill: o.prefill || {},
+        theme: { color: '#111111' }, retry: { enabled: true },
+        handler: function (p) {
+          show('<div class="card" style="text-align:center"><div class="spin"></div><h2>Confirming your payment…</h2></div>');
+          api({ k: K, op: 'paid', razorpay_order_id: p.razorpay_order_id, razorpay_payment_id: p.razorpay_payment_id, razorpay_signature: p.razorpay_signature }).then(function (x) {
+            if (x.state === 'paid') states({ ok: true, state: 'paid', order: x.order || D.order, name: x.name || D.name });
+            else if (x.state === 'review' || x.state === 'pending') msg('Payment received', 'We are confirming it. You will get a WhatsApp message shortly.', '✅');
+            else { draw(D); err('We could not confirm the payment. If money was deducted, it is confirmed within a few minutes, or refunded automatically.'); }
+          }).catch(function () { msg('Payment received', 'We are confirming it. You will get a WhatsApp message shortly.', '✅'); });
+        },
+        modal: { ondismiss: function () { draw(D); } }
+      });
+      rz.on('payment.failed', function () { /* Razorpay shows the error and lets them retry inside the popup */ });
+      rz.open();
+    }).catch(function () { if (r.link) location.href = r.link; else { draw(D); err('Could not open the payment. Please try again.'); } });
   }
   function waiting(app) {
     var name = (APPS.filter(function (a) { return a[0] === app; })[0] || [0, 'your UPI app'])[1];

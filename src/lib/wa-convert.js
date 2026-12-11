@@ -33,7 +33,7 @@ const whole = (p) => (Math.round(p) % 100 ? (Math.round(p) / 100).toFixed(2) : S
 /* ---------------- settings ---------------- */
 
 import { CONVERT_DEFAULTS, convertCfg, tierPct } from './convert-cfg.js';
-import { rzpReady, rzpPayLink, rzpLinkStatus, rzpLinkSignatureOk } from './razorpay.js';
+import { rzp, rzpKeyId, rzpReady, rzpPayLink, rzpLinkStatus, rzpLinkSignatureOk, rzpLinkCancel, rzpSignatureOk, verifyRzpOrder, verifyRzp } from './razorpay.js';
 import { codDue } from './partial-cod.js';
 export { CONVERT_DEFAULTS, convertCfg };
 export const discountPct = (env) => convertCfg(env).pct;
@@ -145,8 +145,19 @@ export async function handleConvertApi(req, env0, ctx) {
   if (row.convert_link_url && Number(row.convert_payable_paise) > 0) {
     info.payable = Number(row.convert_payable_paise); info.discount = Math.max(0, q.total - info.payable);
     if (b.op === 'start') {
-      await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: 'rzp_link', status: 'started', orderName: row.order_name, preview: `pay ${inr(info.payable)} via Razorpay link` });
-      return { ...info, link: row.convert_link_url, payu: goForm(env, b.k) };
+      await env.DB.prepare('UPDATE orders SET convert_started_at=COALESCE(convert_started_at,?) WHERE order_id=?').bind(now(), orderId).run();
+      await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: 'rzp_checkout', status: 'started', orderName: row.order_name, preview: `pay ${inr(info.payable)} via Razorpay` });
+      const checkout = await embedOrder(env, { receipt: rcpt(orderId), paise: info.payable, desc: `Order ${row.order_name}: ${inr(info.discount)} off for paying online`, phone: row.phone, name: row.first_name, notes: { order_id: String(orderId) } });
+      return { ...info, checkout, link: row.convert_link_url, payu: goForm(env, b.k) };
+    }
+    if (b.op === 'paid') {
+      const v = await embedPaid(env, b, rcpt(orderId));
+      if (v !== 'success') return { ok: true, ...base, state: v };
+      const fresh = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(String(orderId)).first();
+      const p = await verifyRzp(env, rcpt(orderId));
+      const r = await completeConversion(env, ctx, fresh, { txnid: `${rcpt(orderId)} ${p.payment_id}`, amountPaise: paise(p.amount) });
+      if (fresh.convert_link_id) await rzpLinkCancel(env, fresh.convert_link_id).catch(() => {});
+      return { ok: true, ...base, state: r.ok ? 'paid' : 'review' };
     }
     return info;
   }
@@ -172,6 +183,14 @@ export async function handleConvertApi(req, env0, ctx) {
 /** A Payment Link paid? Asks Razorpay (never trusts the browser); completes the conversion once. */
 async function checkLink(env, ctx, row) {
   if (!row?.convert_link_id || row.converted_at) return { state: row?.converted_at ? 'paid' : 'pending' };
+  if (row.convert_started_at) {
+    const v = await verifyRzp(env, rcpt(row.order_id)).catch(() => null);
+    if (v?.status === 'success') {
+      const r = await completeConversion(env, ctx, row, { txnid: `${rcpt(row.order_id)} ${v.payment_id}`, amountPaise: paise(v.amount) });
+      await rzpLinkCancel(env, row.convert_link_id).catch(() => {});
+      return { state: r.ok ? 'paid' : 'review', paid: paise(v.amount) };
+    }
+  }
   const s = await rzpLinkStatus(env, row.convert_link_id);
   if (s.status !== 'paid' || !(s.amount_paid > 0)) return { state: s.status === 'expired' || s.status === 'cancelled' ? 'expired' : 'pending' };
   const r = await completeConversion(env, ctx, row, { txnid: `${row.convert_txnid || s.reference_id} ${s.payment_id}`.trim(), amountPaise: s.amount_paid });
@@ -537,16 +556,40 @@ async function testConvertApi(env, tid, b) {
   if (!tr) return { ok: true, state: 'invalid' };
   const row = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(String(tr.order_id)).first();
   const base = { order: `${row?.order_name || ''} (TEST)`, name: row?.first_name || '' };
+  if (b.op === 'paid') return { ok: true, ...base, state: await embedPaid(env, b, rcpt(tid)) === 'success' ? 'paid' : 'failed' };
   if (b.op === 'status' || b.op === 'info' || !b.op) {
     const s = await rzpLinkStatus(env, tr.link_id).catch(() => null);
-    if (s?.status === 'paid') return { ok: true, ...base, state: 'paid' };
+    const e = s?.status === 'paid' ? null : await verifyRzp(env, rcpt(tid)).catch(() => null);
+    if (s?.status === 'paid' || e?.status === 'success') return { ok: true, ...base, state: 'paid' };
     if (b.op === 'status') return { ok: true, ...base, state: 'pending' };
   }
   if (now() > Number(tr.expires_at)) return { ok: true, ...base, state: 'expired' };
   let items = [];
   try { items = row ? (await quoteConversion(env, row, Number(tr.pct))).items || [] : []; } catch { /* items are optional */ }
   const info = { ok: true, ...base, state: 'open', pct: Number(tr.pct), total: Number(tr.total), payable: Number(tr.payable), discount: Number(tr.total) - Number(tr.payable), items, expires_at: Number(tr.expires_at) };
-  return b.op === 'start' ? { ...info, link: tr.link_url, payu: goForm(env, b.k) } : info;
+  if (b.op !== 'start') return info;
+  const checkout = await embedOrder(env, { receipt: rcpt(tid), paise: info.payable, desc: `TEST - order ${row?.order_name || ''}: ${inr(info.discount)} off for paying online`, phone: '', name: '', notes: { test: String(tid) } });
+  return { ...info, checkout, link: tr.link_url, payu: goForm(env, b.k) };
+}
+
+/* Embedded Razorpay Checkout (Dec 2026, owner: pay on inkkulture.in itself, no Razorpay page). One receipt per offer,
+ * so the sweep / status poll can find a payment by receipt even if the customer closed the page. */
+const rcpt = (id) => `IKR-${id}`;
+async function embedOrder(env, { receipt, paise: amt, desc, phone, name, notes }) {
+  try {
+    const o = await rzp(env, 'POST', '/orders', { amount: Math.round(amt), currency: 'INR', receipt, payment_capture: 1, notes: { kind: 'cod_to_prepaid', ...notes } });
+    const ph = String(phone || '').replace(/\D/g, '').slice(-10);
+    return { key: rzpKeyId(env), order_id: o.id, amount: o.amount, currency: 'INR', name: 'Ink Kulture', description: String(desc).slice(0, 250),
+      prefill: { ...(ph.length === 10 ? { contact: '+91' + ph } : {}), ...(name ? { name: String(name) } : {}) } };
+  } catch (e) { console.error('embed order', receipt, e.message); return null; }
+}
+/** The page's Checkout success: the signature, then Razorpay's own answer for that order, must match our receipt. */
+async function embedPaid(env, b, receipt) {
+  const oid = String(b.razorpay_order_id || ''), pid = String(b.razorpay_payment_id || '');
+  if (!(await rzpSignatureOk(env, oid, pid, String(b.razorpay_signature || '')))) return 'failed';
+  const v = await verifyRzpOrder(env, oid).catch(() => null);
+  if (!v || v.receipt !== receipt) return 'failed';
+  return v.status === 'success' ? 'success' : 'pending';
 }
 
 /** The live store page only knows PayU forms: a POST form to /api/convert/go, which 303s to the Razorpay link. */
