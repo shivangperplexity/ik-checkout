@@ -3447,6 +3447,7 @@ export async function runAutomations(env) {
   /* messages Meta accepted then failed for a rate limit: back through the normal path once (lib/wa-resend.js) */
   try { const { resendFailed } = await import('./wa-resend.js'); const r = await resendFailed(env); if (r.done || r.skipped) out.waResend = r; } catch (e) { console.error('wa-resend', e); }
   try { const { confirmedSweep } = await import('./meta.js'); const r = await confirmedSweep(env); if (r.sent || r.failed) out.confirmedPurchase = r; } catch (e) { console.error('confirmed purchase', e); }
+  try { const { prepaidSweep } = await import('./meta.js'); const r = await prepaidSweep(env); if (r.sent || r.failed) out.prepaidPurchase = r; } catch (e) { console.error('prepaid purchase', e); }
   try { const { deliveredSweep } = await import('./meta.js'); const r = await deliveredSweep(env); if (r.sent || r.failed) out.delivered = r; } catch (e) { console.error('delivered event', e); }
   /* ShipPrime NDR auto re-open (lib/sp-ndr.js), before the slower jobs below; every real run is kept in settings
      'sp_ndr_last' (shown by sp_ndr_status) so a silent skip or error is visible */

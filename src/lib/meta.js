@@ -118,6 +118,33 @@ export async function confirmedSweep(env, { max = 25 } = {}) {
 }
 
 /**
+ * PrepaidPurchase (Dec 2026): money already paid, for ad sets optimised on prepaid buyers only. Fires for orders paid
+ * online, partial COD with an advance paid, and COD orders converted to prepaid by the payment link. One server event
+ * per order (event_id pp_<order id>), dated at the order time (same ad click), value = order total. The normal
+ * Purchase and ConfirmedPurchase events are unchanged, so running ad sets keep optimising as before.
+ */
+export async function prepaidSweep(env, { max = 25 } = {}) {
+  if (!env.DB) return { skipped: 'no db' };
+  const c = metaCfg(env);
+  if (!c.pixelId || !c.token) return { skipped: 'no pixel' };
+  const t = Math.floor(Date.now() / 1000);
+  const rows = (await env.DB.prepare(`SELECT * FROM orders WHERE pp_at IS NULL AND order_name IS NOT NULL AND created_at > ? AND status IN ('placed','paid')
+      AND ((method='prepaid' AND status='paid') OR COALESCE(advance_paise,0)>0 OR converted_at IS NOT NULL)
+      ORDER BY created_at LIMIT ?`).bind(t - WEEK + 600, max).all()).results;
+  const out = { sent: 0, failed: 0 };
+  for (const r of rows) {
+    const claim = await env.DB.prepare('UPDATE orders SET pp_at=? WHERE idem=? AND pp_at IS NULL RETURNING idem').bind(t, r.idem).first();
+    if (!claim) continue;
+    const p = purchasePayload(r, r.order_name);
+    const when = Math.max(Number(r.created_at) || 0, t - WEEK + 600);
+    const res = await sendPurchase(env, { ...p, eventName: 'PrepaidPurchase', eventId: 'pp_' + (r.order_id || r.idem), eventTime: when });
+    if (res.ok) out.sent++;
+    else { out.failed++; await env.DB.prepare('UPDATE orders SET pp_at=NULL WHERE idem=? AND created_at>?').bind(r.idem, t - 6 * 86400).run().catch(() => {}); if (out.failed === 1) console.error('prepaid purchase', r.order_name, res.error); }
+  }
+  return out;
+}
+
+/**
  * Delivered (Nov 2026): the only purchase that is money in the bank. One server event per order (event_id dv_<order id>)
  * once the parcel's stage is delivered, dated at the order time when that is under 7 days old (same ad click), else as
  * late as Meta accepts. Value = order total. In Events Manager a custom conversion "Delivered" is built on this event
