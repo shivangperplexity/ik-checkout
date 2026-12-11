@@ -618,7 +618,7 @@ export async function handleConvertGo(req, env0) {
  * window) and sends the offer text with the link to `to`. The link is not stored on the order, so paying it never
  * marks the real order paid.
  */
-export async function sendTestOffer(env0, { to, order = '' } = {}) {
+export async function sendTestOffer(env0, { to, order = '', rupees: fixed = 0 } = {}) {
   const env = await withSettings(env0);
   const c = convertCfg(env);
   const phone = String(to || '').replace(/\D/g, '').slice(-10);
@@ -630,6 +630,7 @@ export async function sendTestOffer(env0, { to, order = '' } = {}) {
   if (!row) throw new Error('No COD order to quote');
   const q = await quoteConversion(env, row, c.pct);
   if (q.missing) throw new Error('Order not found in Shopify');
+  if (Number(fixed) >= 1) { q.payable = Math.round(Number(fixed) * 100); q.discount = Math.max(0, q.total - q.payable); }
   const t = now(), exp = t + (c.window_min || 120) * 60;
   const tid = `99${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
   const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');

@@ -1972,7 +1972,7 @@ const ACTIONS = {
   async convert_test(env, b) {
     const { sendTestOffer } = await import('./wa-convert.js');
     const e = await withSettingsFresh(env);
-    return sendTestOffer(e, { to: b.to || e.SETTINGS?.wa?.admin_phone || env.WA_ADMIN_PHONE, order: b.order || '' });
+    return sendTestOffer(e, { to: b.to || e.SETTINGS?.wa?.admin_phone || env.WA_ADMIN_PHONE, order: b.order || '', rupees: Number(b.rupees) || 0 });
   },
   /** Test the pay page's API for one order (as the page does on open, without counting it as a view) */
   async convert_probe(env, b) {
