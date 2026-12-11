@@ -1567,6 +1567,28 @@ const ACTIONS = {
         const x = await spBook(fresh, order, row, { tpl: nc.fallback }); r = { ...x, shipment: publicRec(x.rec), note: [routeNote, x.note].filter(Boolean).join('; ') };
       }
     }
+    /* 12 Dec 2026 (owner): an order worth more than shipping.bd_above (default Rs 600, 0 = off) goes Blue Dart first, via
+       Shiprocket, wherever Blue Dart delivers (cheapest Blue Dart option). Not served / any error: the normal route below. */
+    const bdMin = Number(fresh.SETTINGS.shipping.bd_above ?? 600);
+    if (!r && !chosen && !b.tpl && !b.courier_id && bdMin > 0 && num(row.total_paise) / 100 > bdMin && srConnected(fresh) && fresh.SETTINGS.shipping.sr_pickup) {
+      try {
+        const { planShipment } = await import('./shiprocket.js');
+        const p = await planShipment(fresh, order, row, { pickOption, want: /blue\s?dart/i });
+        if (p.pick) {
+          r = await bookShipment(fresh, order, row, { pickOption, courierId: String(p.pick.id) });
+          r.note = [`Blue Dart first (order above ₹${bdMin}): ${p.pick.courier} ₹${p.pick.charge}`, r.note].filter(Boolean).join('; ');
+        }
+      } catch (e) {
+        const rec = await env.DB.prepare('SELECT * FROM shipments WHERE order_id=?').bind(String(row.order_id)).first();
+        if (rec?.awb && rec.status !== 'cancelled') throw e;
+        if (rec && rec.provider !== 'shipprime') {
+          if (rec.sr_order_id) await cancelShipment(fresh, rec).catch(() => {});
+          await env.DB.prepare("DELETE FROM shipments WHERE order_id=? AND COALESCE(awb,'')=''").bind(String(row.order_id)).run();
+        }
+        routeNote = `Blue Dart failed (${String(e.message || e).slice(0, 100)}), normal route used`;
+        r = null;
+      }
+    }
     /* automatic booking (owner, 24 Nov 2026): Shiprocket when its cheapest non-DTDC courier costs under
        shipping.sr_auto_max (₹90), else ShipPrime. DTDC is never used. */
     const srMax = Number(fresh.SETTINGS.shipping.sr_auto_max ?? 90);
