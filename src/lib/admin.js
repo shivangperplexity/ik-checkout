@@ -1973,7 +1973,7 @@ const ACTIONS = {
     const { bulkOffer } = await import('./wa-convert.js');
     const e = await withSettingsFresh(env);
     const j = await ACTIONS.orders(e, { filter: 'unshipped' });
-    const ids = (j.orders || []).filter((o) => o.method === 'cod' && !o.converted && o.confirmed_at && !o.packed_at && !o.shipped && o.status !== 'cancelled').map((o) => String(o.order_id));
+    const ids = (j.orders || []).filter((o) => o.method === 'cod' && !o.converted && o.confirmed_at && !o.packed_at && !o.shipped && o.status !== 'cancelled').map((o) => String(o.id));
     return bulkOffer(e, ids, { until: Number(b.until), dry: !!b.dry });
   },
   /** Send a test pay-online offer (real Razorpay link, quoted from a recent COD order) to the owner's WhatsApp */
