@@ -88,7 +88,7 @@ const DEFAULTS = {
   shipping: { origin_pin: '410206', weight_g: 50,
     shiprocket_email: '', shiprocket_password: '', shiprocket_couriers: '',
     /* couriers never used, whatever their price (names separated by | ; spaces ignored) */
-    shiprocket_block: 'Blue Dart',
+    shiprocket_block: '',   /* 12 Dec 2026 (owner): Blue Dart allowed again; first choice above Rs 600 (shipping.bd_above) */
     policy: 'cheapest', tolerance_days: 2 },
   /* Expected-profit column on Orders > Shipped: product cost per item and customer acquisition cost per order (₹) */
   profit: { unit_cost: 40, cac: 80 },
