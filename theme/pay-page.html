@@ -61,16 +61,15 @@
     var items = (d.items || []).map(function (i) { return '<div class="it">' + (i.image ? '<img src="' + esc(img(i.image)) + '" alt="">' : '') + '<div><b>' + esc(i.title) + (i.qty > 1 ? ' × ' + i.qty : '') + '</b><span>' + esc(i.size || '') + (i.free ? (i.size ? ' · ' : '') + 'FREE (Buy 1 Get 1)' : '') + '</span></div></div>'; }).join('');
     var h = '<div class="card"><span class="badge">' + d.pct + '% OFF · PAY ONLINE</span><h2 style="margin-top:12px">Order ' + esc(d.order) + '</h2><p class="mut">Hi' + (d.name ? ' ' + esc(d.name) : '') + '! Pay online now and save on your Cash on Delivery order.' + (d.expires_at ? ' Offer ends in <b>' + left(d.expires_at) + '</b>.' : '') + '</p>'
       + '<div class="its">' + items + '</div><div class="rows"><div class="row"><span>Cash on delivery</span><span class="strike">' + inr(d.total) + '</span></div><div class="row save"><span>Prepaid ' + d.pct + '% off</span><span>− ' + inr(d.discount) + '</span></div><div class="row tot"><span>Pay now</span><span>' + inr(d.payable) + '</span></div></div>';
-    if (mobile) h += '<div class="apps">' + APPS.map(function (a) { return '<button type="button" class="' + (a[0] === 'gpay' ? 'y' : '') + '" data-app="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '<button type="button" class="full" data-app="web">Card / Netbanking / UPI ID</button></div>';
-    else h += '<div class="apps"><button type="button" class="y full" data-app="web">Pay ' + inr(d.payable) + '</button></div>';
-    h += '<p class="note">🔒 Secured by PayU · Prepaid orders are packed and shipped first</p><div id="ikerr"></div></div>';
+    h += '<div class="apps"><button type="button" class="y full" data-app="web">Pay online &amp; save ' + inr(d.discount) + '</button></div>';
+    h += '<p class="note">🔒 Secured by Razorpay · UPI, cards, netbanking · Prepaid orders are packed and shipped first</p><div id="ikerr"></div></div>';
     show(h);
     box.onclick = function (e) { var b = e.target.closest('[data-app]'); if (b) start(b.getAttribute('data-app'), b); };
   }
   function err(t) { var e = document.getElementById('ikerr'); if (e) e.innerHTML = '<p class="err">' + esc(t) + '</p>'; }
   function start(app, btn) {
     [].forEach.call(box.querySelectorAll('[data-app]'), function (x) { x.disabled = true; });
-    btn.textContent = 'Opening…';
+    btn.textContent = 'Opening Razorpay…';
     api({ k: K, op: 'start', upi: app !== 'web' }).then(function (r) {
       if (states(r)) return;
       txn = r.txnid || '';

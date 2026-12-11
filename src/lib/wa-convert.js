@@ -588,16 +588,15 @@ export async function sendTestOffer(env0, { to, order = '' } = {}) {
   const q = await quoteConversion(env, row, c.pct);
   if (q.missing) throw new Error('Order not found in Shopify');
   const t = now(), exp = t + (c.window_min || 120) * 60;
+  const tid = `99${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
+  const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');
+  const payUrl = `${store}/pages/pay?k=${await payKey(env, tid)}`;
   const txnid = `IKT${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
   const l = await rzpPayLink(env, { txnid, paise: q.payable, expireBy: exp, desc: `TEST - Ink Kulture order ${row.order_name}: ${inr(q.discount)} off for paying online`,
-    name: 'Test', phone, orderId: `TEST-${row.order_id}`, callbackUrl: String(env.STORE_URL || 'https://www.inkkulture.in') });
-  /* the branded page on the store (inkkulture.in/pages/pay), keyed by a test id that is never a Shopify order id */
-  const tid = `99${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
+    name: 'Test', phone, orderId: `TEST-${row.order_id}`, callbackUrl: payUrl });
   await env.DB.prepare(TEST_DDL).run();
   await env.DB.prepare('INSERT INTO convert_tests (tid, order_id, link_id, link_url, pct, total, payable, expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
     .bind(tid, String(row.order_id), l.id, l.short_url, q.pct, q.total, q.payable, exp, t).run();
-  const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');
-  const payUrl = `${store}/pages/pay?k=${await payKey(env, tid)}`;
   const text = `[TEST] Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\nThis offer is valid till ${untilText(exp, t)}, before your parcel ships. Prepaid orders are packed and shipped first.\n\nPay ${inr(q.payable)} now: ${payUrl}`;
   const r = await sendText(env, '91' + phone, text);
   await logMsg(env, { direction: 'out', phone, trigger: 'cod_to_prepaid', template: 'test (rzp link)', status: r?.ok ? 'sent' : 'failed', wamid: r?.id || '', orderName: row.order_name, preview: text }).catch(() => {});
