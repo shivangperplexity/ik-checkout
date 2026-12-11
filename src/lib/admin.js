@@ -2930,6 +2930,15 @@ const ACTIONS = {
     const r = await A.graph(f, 'POST', `${c.account}/customconversions`, { name: 'Delivered', event_source_id: m.pixelId, custom_event_type: 'PURCHASE', rule: JSON.stringify({ and: [{ event: { eq: 'Delivered' } }, { or: [{ currency: { i_contains: 'INR' } }] }] }), description: 'Parcel delivered (server event from IK checkout)' });
     return { ok: true, id: r.id, created: true };
   },
+  /** PrepaidPurchase custom conversion in Meta (built on the PrepaidPurchase server event, lib/meta.js prepaidSweep)
+      so an ad set can optimise for buyers who pay up front. Idempotent. */
+  async ads_prepaid_setup(env) {
+    const A = await import('./meta-ads.js'); const { metaCfg } = await import('./meta.js'); const f = await withSettingsFresh(env); const c = A.adsCfg(f); const m = metaCfg(f);
+    const list = await A.all(f, `${c.account}/customconversions`, { fields: 'id,name,rule' }, 200);
+    const have = list.find((x) => x.name === 'PrepaidPurchase'); if (have) return { ok: true, id: have.id, existed: true };
+    const r = await A.graph(f, 'POST', `${c.account}/customconversions`, { name: 'PrepaidPurchase', event_source_id: m.pixelId, custom_event_type: 'PURCHASE', rule: JSON.stringify({ and: [{ event: { eq: 'PrepaidPurchase' } }, { or: [{ currency: { i_contains: 'INR' } }] }] }), description: 'Paid online, partial COD advance or COD converted to prepaid (server event from IK checkout)' });
+    return { ok: true, id: r.id, created: true };
+  },
   async ads_auto(env, b) {
     const A = await import('./ads-auto.js'); const f = await withSettingsFresh(env); const m = f.SETTINGS?.meta || {};
     if (b.run === 'reel') return { ok: true, ...(await A.reelTick(f, { force: true })) };
@@ -3448,6 +3457,8 @@ export async function runAutomations(env) {
   try { const { resendFailed } = await import('./wa-resend.js'); const r = await resendFailed(env); if (r.done || r.skipped) out.waResend = r; } catch (e) { console.error('wa-resend', e); }
   try { const { confirmedSweep } = await import('./meta.js'); const r = await confirmedSweep(env); if (r.sent || r.failed) out.confirmedPurchase = r; } catch (e) { console.error('confirmed purchase', e); }
   try { const { prepaidSweep } = await import('./meta.js'); const r = await prepaidSweep(env); if (r.sent || r.failed) out.prepaidPurchase = r; } catch (e) { console.error('prepaid purchase', e); }
+  /* 11 Dec 2026 (owner: prepaid-optimised ads): make sure the PrepaidPurchase custom conversion exists (checked every 6 h) */
+  try { const { claim } = await import('./once.js'); if (await claim(env, 'meta:prepaid_cc', 6 * 3600)) console.log('prepaid custom conversion', JSON.stringify(await ACTIONS.ads_prepaid_setup(env))); } catch (e) { console.error('prepaid custom conversion', String(e.message || e)); }
   try { const { deliveredSweep } = await import('./meta.js'); const r = await deliveredSweep(env); if (r.sent || r.failed) out.delivered = r; } catch (e) { console.error('delivered event', e); }
   /* ShipPrime NDR auto re-open (lib/sp-ndr.js), before the slower jobs below; every real run is kept in settings
      'sp_ndr_last' (shown by sp_ndr_status) so a silent skip or error is visible */
