@@ -1968,6 +1968,14 @@ const ACTIONS = {
       FROM orders o WHERE o.convert_offer_at > ? ORDER BY o.convert_offer_at DESC`).bind(since).all()).results;
     return { ok: true, rows: rows.map((r) => ({ order: r.order_name, created: num(r.created_at), offered: num(r.convert_offer_at), mins_after_order: Math.round((num(r.convert_offer_at) - num(r.created_at)) / 60), until: num(r.convert_expires_at), viewed: num(r.convert_viewed_at) || null, pay_started: !!r.convert_started_at, paid: !!r.converted_at, total: num(r.total_paise) / 100, status: r.status, shipped: !!r.shipped_at, msgs: typeof r.msgs === 'string' ? JSON.parse(r.msgs) : r.msgs || [] })) };
   },
+  /** Pay-online offer to every confirmed COD order that is not packed or shipped, open till b.until (epoch). b.dry = count only */
+  async convert_bulk(env, b) {
+    const { bulkOffer } = await import('./wa-convert.js');
+    const e = await withSettingsFresh(env);
+    const j = await ACTIONS.orders(e, { filter: 'unshipped' });
+    const ids = (j.orders || []).filter((o) => o.method === 'cod' && !o.converted && o.confirmed_at && !o.packed_at && !o.shipped && o.status !== 'cancelled').map((o) => String(o.order_id));
+    return bulkOffer(e, ids, { until: Number(b.until), dry: !!b.dry });
+  },
   /** Send a test pay-online offer (real Razorpay link, quoted from a recent COD order) to the owner's WhatsApp */
   async convert_test(env, b) {
     const { sendTestOffer } = await import('./wa-convert.js');

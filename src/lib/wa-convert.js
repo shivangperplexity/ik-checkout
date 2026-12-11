@@ -512,7 +512,7 @@ async function sendCta(env, row, q, link, minutes, until = '') {
 }
 
 /** One order: quote, open the window, send (in-chat when we can, else the template). */
-export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0 } = {}) {
+export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0, force = false } = {}) {
   const t = now();
   const exp = expiresAt || t + c.minutes * 60;
   const minutes = Math.max(5, Math.round((exp - t) / 60));
@@ -541,6 +541,7 @@ export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0 }
     try { return await sendCta(env, { ...row, convert_pct: c.pct }, q, link, minutes, until); } catch (e) { console.error('convert cta', e.message); /* template below */ }
   }
   return fireTrigger(env, 'cod_to_prepaid', {
+    force,
     to: row.phone, orderId: row.order_id, orderName: row.order_name,
     vars: { name: row.first_name, order: row.order_name, total: whole(q.total), newtotal: whole(q.payable), save: whole(q.discount), until: until || `the next ${validity(minutes)}`, pct: String(q.pct), mins: String(minutes), hours: String(Math.round((minutes / 60) * 10) / 10), pay: link, paykey: await payKey(env, row.order_id) },
   });
@@ -726,6 +727,37 @@ async function offerAfterOrder(env, c, t) {
     catch (e) { console.error('convertOffer', row.order_id, e.message); }
   }
   return { offered: n };
+}
+
+/**
+ * Dec 2026 (owner): one-off push of the pay-online offer to every confirmed COD order that is not packed or shipped,
+ * all open till the same time. `ids` = Shopify order ids picked by the dashboard. Claims each order first, so a
+ * repeated press never sends twice; stops after ~40 s and returns how many are left (the dashboard calls again).
+ */
+export async function bulkOffer(env0, ids, { until, dry = false } = {}) {
+  const env = await withSettings(env0);
+  const c = convertCfg(env), t = now(), exp = Number(until) || 0;
+  if (exp < t + 15 * 60) throw new Error('Pick an end time at least 15 minutes from now');
+  const rows = [];
+  for (const id of ids) {
+    const r = await env.DB.prepare("SELECT * FROM orders WHERE order_id=? AND method='cod' AND status='placed' AND converted_at IS NULL AND COALESCE(advance_paise,0)=0 AND packed_at IS NULL AND shipped_at IS NULL AND (convert_offer_at IS NULL OR convert_offer_at < ?)").bind(String(id), t - 6 * 3600).first();
+    if (r) rows.push(r);
+  }
+  if (dry) {
+    let total = 0, pay = 0;
+    for (const r of rows) { const q = await quoteConversion(env, r, c.pct).catch(() => null); if (q && !q.missing) { total += q.total; pay += q.payable; } }
+    return { ok: true, count: rows.length, until: untilText(exp, t), total, payable: pay };
+  }
+  let sent = 0, skipped = 0, failed = 0; const start = Date.now();
+  for (const r of rows) {
+    if (Date.now() - start > 40000) break;
+    const claim = await env.DB.prepare('UPDATE orders SET convert_offer_at=? WHERE order_id=? AND (convert_offer_at IS NULL OR convert_offer_at < ?) RETURNING order_id').bind(t, String(r.order_id), t - 6 * 3600).first();
+    if (!claim) continue;
+    try { const x = await sendOffer(env, r, c, { expiresAt: exp, force: true }); if (x?.skipped) skipped++; else if (x?.ok === false) failed++; else sent++; }
+    catch (e) { failed++; console.error('bulkOffer', r.order_id, e.message); }
+  }
+  const left = rows.length - sent - skipped - failed;
+  return { ok: true, sent, skipped, failed, left };
 }
 
 /* ---------------- the WhatsApp template (created from the dashboard, approved by Meta) ---------------- */
