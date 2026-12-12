@@ -20,11 +20,31 @@ export function fbcOf(fbc, fbclid, clickMs) {
   return fbclid ? `fb.1.${clickMs || Date.now()}.${fbclid}` : '';
 }
 
+
+/**
+ * Value Meta is told for a Purchase (12 Dec 2026, owner): a buyer who already had an order DELIVERED counts more, a first-time
+ * COD buyer a bit less, so the ads learn to find people whose parcels reach them. Same number for the browser pixel
+ * (app.js sends it as `value`) and the server event, so de-duplication never changes it. Prepaid / partial first orders: unchanged.
+ * Settings (meta.value_weight): { on: true, repeat: 1.75, first_cod: 0.85 }.
+ */
+export async function valueFor(env, { phone, method, advancePaise = 0, paise }) {
+  const base = Number(paise) || 0;
+  const w = env.SETTINGS?.meta?.value_weight || {};
+  if (w.on === false || !base || !env.DB) return base;
+  const p = String(phone || '').replace(/\D/g, '').slice(-10);
+  let n = 0;
+  if (p.length === 10) n = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM orders o JOIN shipments s ON s.order_id=o.order_id WHERE RIGHT(o.phone,10)=? AND (s.delivered_at IS NOT NULL OR s.stage='delivered')").bind(p).first().catch(() => null))?.n) || 0;
+  const f = n >= 1 ? Number(w.repeat ?? 1.75) : (method === 'cod' && !(Number(advancePaise) > 0) ? Number(w.first_cod ?? 0.85) : 1);
+  return Math.round(base * f);
+}
+
 /** One deduplicated server-side Purchase. event_id must match the browser pixel's eventID.
     Returns { ok, status, pixel, received, error, fbtrace } — never throws for a Meta-side rejection. */
 export async function sendPurchase(env, o) {
   const c = metaCfg(env);
   if (!c.pixelId || !c.token) return { ok: false, skipped: true, pixel: c.pixelId, error: !c.pixelId ? 'No Meta pixel ID set' : 'META_CAPI_TOKEN missing' };
+  /* only the real Purchase is weighted; ConfirmedPurchase / PrepaidPurchase / Delivered keep the order total */
+  const valuePaise = !o.eventName || o.eventName === 'Purchase' ? await valueFor(env, { phone: o.phone, method: o.method, advancePaise: o.advancePaise, paise: o.valuePaise }) : o.valuePaise;
   const user = {
     ph: o.phone ? [await sha256hex('91' + o.phone)] : undefined,
     em: o.email ? [await sha256hex(norm(o.email))] : undefined,
@@ -51,7 +71,7 @@ export async function sendPurchase(env, o) {
         action_source: o.ua ? 'website' : 'other',
         event_source_url: o.sourceUrl || undefined,
         user_data: user,
-        custom_data: { currency: 'INR', value: Number(rupees(o.valuePaise)), order_id: o.orderName, num_items: o.numItems, content_type: 'product', contents: o.contents },
+        custom_data: { currency: 'INR', value: Number(rupees(valuePaise)), order_id: o.orderName, num_items: o.numItems, content_type: 'product', contents: o.contents },
       },
     ],
   };
@@ -174,6 +194,7 @@ export async function deliveredSweep(env, { max = 25 } = {}) {
 export function purchasePayload(row, orderName, ip, ua) {
   return ({
     eventId: row.eventId || row.event_id, orderName, valuePaise: row.total ?? row.total_paise,
+    method: row.method, advancePaise: row.advance_paise ?? row.partial?.advance,
     phone: row.buyer?.phone ?? row.phone, email: row.buyer?.email ?? row.email, firstName: row.buyer?.firstName ?? row.first_name, lastName: row.buyer?.lastName ?? row.last_name,
     city: row.buyer?.city ?? row.city, stateCode: row.buyer ? stateCode(row.buyer.state) : row.state_code, pincode: row.buyer?.pincode ?? row.pincode,
     fbp: row.a?.fbp ?? row.fbp, fbc: row.a?.fbc ?? row.fbc, ip: row.ip || row.client_ip || ip, ua: row.ua || row.client_ua || ua, sourceUrl: row.sourceUrl ?? row.source_url,
