@@ -7,7 +7,7 @@ import { priceCart, quoteBoth, rupees, pricingCfg } from './pricing.js';
 import { sendOtp, checkOtp, otpOn, otpStatus, otpDelivery, recentlyVerified, waDown } from './cod-otp.js';
 import { buildPayuForm, verifyResponse, upiIntent, upiCollect, validateVpa, verifyPayment } from './payu.js';
 import { rzpOn, rzpCheckout, rzpSignatureOk, verifyRzpOrder } from './razorpay.js';
-import { sendPurchase, metaCfg, recordCapi, purchasePayload } from './meta.js';
+import { sendPurchase, metaCfg, recordCapi, purchasePayload, valueFor } from './meta.js';
 import { sendText, verifySignature, parseReplies, parseStatuses, fireTrigger, logMsg, dedupeInbound } from './whatsapp.js';
 import { withSettings, codOn, codMode } from './settings.js';
 import { handleLogin, handleRpc, handleLabel, handleTrack, markSessionOrdered, afterOrderRisk, runAutomations } from './admin.js';
@@ -331,7 +331,7 @@ async function handleOrder(req, env, ctx) {
   else if (method === 'cod' && !partial && waDown(env)) await env.DB.prepare('UPDATE orders SET confirmed_at=? WHERE idem=? AND confirmed_at IS NULL').bind(now(), idem).run();
   if (method === 'cod' && refBits?.credit) await onCodPlaced(env, { idem, order_id: order.legacyResourceId }).catch((e) => console.error('credit cod', e.message));
   ctx.waitUntil(afterCod(env, req, row, order));
-  return json({ ok: true, method, orderName: order.name, statusUrl: order.statusPageUrl, eventId, value: Number(rupees(draft.total)), otp_verified: otpOk });
+  return json({ ok: true, method, orderName: order.name, statusUrl: order.statusPageUrl, eventId, value: Number(rupees(await valueFor(env, { phone: buyer.phone, method, advancePaise: partial?.advance, paise: draft.total }))), otp_verified: otpOk });
 }
 
 async function saveOrder(env, r, order, status) {
@@ -356,8 +356,8 @@ async function saveOrder(env, r, order, status) {
 const metaPx = (env) => { const c = metaCfg(env); return c.browser ? c.pixelId : ''; };
 
 async function replayResponse(env, p) {
-  if (Number(p.advance_paise) > 0) return p.status === 'placed' ? { ok: true, method: 'partial', orderName: p.order_name, statusUrl: p.status_url, eventId: p.event_id, value: p.total_paise / 100, advance: Number(p.advance_paise), balance: p.total_paise - p.advance_paise } : { ok: false, error: 'This payment attempt is already in progress. Please reload and try again.' };
-  if (p.method === 'cod') return { ok: true, method: 'cod', orderName: p.order_name, statusUrl: p.status_url, eventId: p.event_id, value: p.total_paise / 100 };
+  if (Number(p.advance_paise) > 0) return p.status === 'placed' ? { ok: true, method: 'partial', orderName: p.order_name, statusUrl: p.status_url, eventId: p.event_id, value: (await valueFor(env, { phone: p.phone, method: p.method, advancePaise: p.advance_paise, paise: p.total_paise })) / 100, advance: Number(p.advance_paise), balance: p.total_paise - p.advance_paise } : { ok: false, error: 'This payment attempt is already in progress. Please reload and try again.' };
+  if (p.method === 'cod') return { ok: true, method: 'cod', orderName: p.order_name, statusUrl: p.status_url, eventId: p.event_id, value: (await valueFor(env, { phone: p.phone, method: p.method, advancePaise: p.advance_paise, paise: p.total_paise })) / 100 };
   return { ok: false, error: 'This payment attempt is already in progress. Please reload and try again.' };
 }
 
@@ -462,8 +462,9 @@ async function handlePayuReturn(req, env, ctx) {
   if (!r) return fail('failed');
   const row = env.DB && (await env.DB.prepare('SELECT * FROM orders WHERE txnid=?').bind(r.txnid).first());
   if (!row) return fail('failed');
+  const adv = await valueFor(env, { phone: row.phone, method: row.method, advancePaise: row.advance_paise, paise: row.total_paise });
   const ok = (st) => (wantJson
-    ? json({ ok: true, orderName: st.order_name, eventId: row.event_id, value: row.total_paise / 100, statusUrl: st.status_url || '', ...partialBits(row) })
+    ? json({ ok: true, orderName: st.order_name, eventId: row.event_id, value: adv / 100, statusUrl: st.status_url || '', ...partialBits(row) })
     : Response.redirect(`${env.STORE_URL}/?ik_paid=1&o=${encodeURIComponent(st.order_name)}&e=${encodeURIComponent(row.event_id)}&v=${row.total_paise / 100}&u=${encodeURIComponent(st.status_url || '')}${isPartial(row) ? `&pa=${row.advance_paise}&pb=${row.total_paise - row.advance_paise}` : ''}`, 303));
   if (isDone(row)) return ok(row);
   if (r.status !== 'success' || r.amount !== rupees(payable(row))) {
@@ -509,7 +510,8 @@ async function handleRzpVerify(req, env, ctx) {
   if (!v || !v.receipt) return json({ ok: false, why: 'failed' });
   const row = env.DB && (await env.DB.prepare('SELECT * FROM orders WHERE txnid=?').bind(v.receipt).first());
   if (!row) return json({ ok: false, why: 'failed' });
-  const reply = (st) => json({ ok: true, orderName: st.order_name, eventId: row.event_id, value: row.total_paise / 100, statusUrl: st.status_url || '', ...partialBits(row) });
+  const adv = await valueFor(env, { phone: row.phone, method: row.method, advancePaise: row.advance_paise, paise: row.total_paise });
+  const reply = (st) => json({ ok: true, orderName: st.order_name, eventId: row.event_id, value: adv / 100, statusUrl: st.status_url || '', ...partialBits(row) });
   if (isDone(row)) return reply(row);
   if (v.status !== 'success') return json({ ok: false, why: 'pending' });
   if (v.amount !== rupees(payable(row))) { console.error('rzp amount mismatch', v.receipt, v.amount, payable(row)); return json({ ok: false, why: 'review' }); }
@@ -523,7 +525,8 @@ async function handlePayuStatus(req, env, ctx) {
   const txnid = String(b.txnid || '').slice(0, 40);
   const row = txnid && env.DB && (await env.DB.prepare('SELECT * FROM orders WHERE txnid=?').bind(txnid).first());
   if (!row || (row.method !== 'prepaid' && !isPartial(row))) return json({ ok: false, state: 'failed' });
-  const reply = (st) => json({ ok: true, state: 'paid', orderName: st.order_name, eventId: row.event_id, value: row.total_paise / 100, statusUrl: st.status_url || '', ...partialBits(row) });
+  const adv = await valueFor(env, { phone: row.phone, method: row.method, advancePaise: row.advance_paise, paise: row.total_paise });
+  const reply = (st) => json({ ok: true, state: 'paid', orderName: st.order_name, eventId: row.event_id, value: adv / 100, statusUrl: st.status_url || '', ...partialBits(row) });
   if (isDone(row)) return reply(row);
   const v = await verifyPayment(env, txnid).catch(() => null);
   if (!v || !['success', 'failure', 'failed', 'bounced', 'usercancelled', 'dropped'].includes(v.status)) return json({ ok: true, state: 'pending' });
