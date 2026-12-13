@@ -553,6 +553,15 @@ const ACTIONS = {
       const dm = ids.length ? await ordersDelivCount(env, ids) : {};
       list.forEach((x) => { const v = dm[String(x.id)]; x.deliv = v === undefined ? null : v; });
     } catch (e) { console.error('deliv count', e.message); }
+    /* customers who tapped "Address is correct" (or typed yes) on the WhatsApp address check */
+    try {
+      const names = list.filter((x) => !x.shipped && x.status !== 'cancelled' && x.name).slice(0, 300).map((x) => String(x.name));
+      if (names.length) {
+        const { results } = await env.DB.prepare("SELECT DISTINCT order_name FROM messages WHERE template='ADDR_OK' AND direction='in' AND order_name = ANY(?)").bind(names).all();
+        const ok = new Set((results || []).map((r) => String(r.order_name)));
+        list.forEach((x) => { x.addr_ok = ok.has(String(x.name)); });
+      }
+    } catch (e) { console.error('addr ok', e.message); }
     /* chip counts on the Orders tab: confirmed (or prepaid) but not shipped, and COD still waiting for confirmation */
     const live = list.filter((o) => !o.shipped && o.status !== 'cancelled');
     const counts = { toship: live.filter((o) => o.method !== 'cod' || o.confirmed_at).length, unconfirmed: live.filter((o) => o.method === 'cod' && !o.confirmed_at).length, collab: list.filter((o) => o.collab && o.status !== 'cancelled').length };
