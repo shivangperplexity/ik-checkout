@@ -547,6 +547,15 @@ const ACTIONS = {
       x.shipped = !!(x.shipped_at || x.booked);   // shipped_at is only set once Shopify is fulfilled; a booked AWB is shipped too
       return x;
     });
+    /* earlier delivered orders per customer (same phone), shown on To ship */
+    try {
+      const ph = [...new Set(list.filter((x) => !x.shipped && x.status !== 'cancelled').map((x) => String(x.phone || '').replace(/\D/g, '').slice(-10)).filter((p) => p.length === 10))];
+      if (ph.length) {
+        const { results } = await env.DB.prepare("SELECT RIGHT(o.phone,10) AS p, COUNT(*) AS n FROM orders o JOIN shipments s ON s.order_id=o.order_id WHERE RIGHT(o.phone,10) = ANY(?::text[]) AND (s.delivered_at IS NOT NULL OR s.stage='delivered') GROUP BY 1").bind(ph).all();
+        const dm = {}; (results || []).forEach((r) => { dm[r.p] = Number(r.n) || 0; });
+        list.forEach((x) => { x.deliv = dm[String(x.phone || '').replace(/\D/g, '').slice(-10)] || 0; });
+      }
+    } catch (e) { console.error('deliv count', e.message); }
     /* chip counts on the Orders tab: confirmed (or prepaid) but not shipped, and COD still waiting for confirmation */
     const live = list.filter((o) => !o.shipped && o.status !== 'cancelled');
     const counts = { toship: live.filter((o) => o.method !== 'cod' || o.confirmed_at).length, unconfirmed: live.filter((o) => o.method === 'cod' && !o.confirmed_at).length, collab: list.filter((o) => o.collab && o.status !== 'cancelled').length };
