@@ -87,6 +87,23 @@ export async function ordersShipState(env, ids) {
   return out;
 }
 
+/** GoKwik's deliver_order_count order attribute for many orders: { <orderId>: number|null } (null = attribute absent). Cached per instance. */
+const DOC_CACHE = new Map();
+export async function ordersDelivCount(env, ids) {
+  const out = {}, need = [];
+  for (const id of ids.map(String)) { if (DOC_CACHE.has(id)) out[id] = DOC_CACHE.get(id); else need.push(id); }
+  for (let i = 0; i < need.length; i += 50) {
+    const d = await gql(env, `query($ids:[ID!]!){ nodes(ids:$ids){ ... on Order { legacyResourceId customAttributes{ key value } } } }`, { ids: need.slice(i, i + 50).map((x) => `gid://shopify/Order/${x}`) });
+    for (const n of d.nodes || []) {
+      if (!n || !n.legacyResourceId) continue;
+      const a = (n.customAttributes || []).find((x) => x.key === 'deliver_order_count');
+      const v = a && a.value !== '' && !isNaN(Number(a.value)) ? Number(a.value) : null;
+      out[String(n.legacyResourceId)] = v; DOC_CACHE.set(String(n.legacyResourceId), v);
+    }
+  }
+  return out;
+}
+
 /** { <orderId>: { cancelled, tags } } for many orders at once (50 per Shopify call). */
 export async function ordersCancelState(env, ids) {
   const out = {};

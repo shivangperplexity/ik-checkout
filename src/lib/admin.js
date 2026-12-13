@@ -14,7 +14,7 @@ import { labelPdf } from './labels.js';
 import { stopShipment, sweepCancelled, syncCancelledOrders, syncFulfilledOrders } from './ship-cancel.js';
 import { stageOf, LABEL as STAGE_LABEL, refreshShipment, refreshDue, requestPickup, manifestUrl } from './ship-status.js';
 import { audit as shipAudit, listIssues as shipIssues, fix as shipFix, dismissIssue, KINDS as ISSUE_KINDS, FIX_LABEL } from './ship-audit.js';
-import { orderDetail, shipOrder, searchProducts, addTags, removeTags, cancelOrder, gql } from './shopify.js';
+import { orderDetail, shipOrder, searchProducts, addTags, removeTags, cancelOrder, gql, ordersDelivCount } from './shopify.js';
 const shopOrderShip = shipOrder;
 import { fireTrigger, waGet, logMsg, viaG4w, metaFromDashboard, clearMetaCache, cartLink } from './whatsapp.js';
 import * as g4w from './go4whatsup.js';
@@ -547,14 +547,11 @@ const ACTIONS = {
       x.shipped = !!(x.shipped_at || x.booked);   // shipped_at is only set once Shopify is fulfilled; a booked AWB is shipped too
       return x;
     });
-    /* earlier delivered orders per customer (same phone), shown on To ship */
+    /* GoKwik's deliver_order_count (Shopify order attribute) for orders not shipped yet, shown on To ship */
     try {
-      const ph = [...new Set(list.filter((x) => !x.shipped && x.status !== 'cancelled').map((x) => String(x.phone || '').replace(/\D/g, '').slice(-10)).filter((p) => p.length === 10))];
-      if (ph.length) {
-        const { results } = await env.DB.prepare("SELECT RIGHT(o.phone,10) AS p, COUNT(*) AS n FROM orders o JOIN shipments s ON s.order_id=o.order_id WHERE RIGHT(o.phone,10) = ANY(?::text[]) AND (s.delivered_at IS NOT NULL OR s.stage='delivered') GROUP BY 1").bind(ph).all();
-        const dm = {}; (results || []).forEach((r) => { dm[r.p] = Number(r.n) || 0; });
-        list.forEach((x) => { x.deliv = dm[String(x.phone || '').replace(/\D/g, '').slice(-10)] || 0; });
-      }
+      const ids = list.filter((x) => !x.shipped && x.status !== 'cancelled' && x.id).slice(0, 200).map((x) => String(x.id));
+      const dm = ids.length ? await ordersDelivCount(env, ids) : {};
+      list.forEach((x) => { const v = dm[String(x.id)]; x.deliv = v === undefined ? null : v; });
     } catch (e) { console.error('deliv count', e.message); }
     /* chip counts on the Orders tab: confirmed (or prepaid) but not shipped, and COD still waiting for confirmation */
     const live = list.filter((o) => !o.shipped && o.status !== 'cancelled');
