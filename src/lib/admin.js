@@ -1699,6 +1699,7 @@ const ACTIONS = {
   async ship_sync_list(env) {
     const rows = (await env.DB.prepare(`SELECT order_id, provider FROM shipments
       WHERE awb IS NOT NULL AND awb<>'' AND COALESCE(status,'')<>'cancelled' AND created_at > ?
+        AND COALESCE(stage,'pickup_pending') NOT IN ('delivered','rto','lost','cancelled') AND NOT COALESCE(rto,false)
       ORDER BY created_at DESC, order_id DESC`).bind(now() - 90 * 86400).all()).results;
     return { ok: true, ids: rows.map((r) => String(r.order_id)), total: rows.length,
       shipprime: rows.filter((r) => r.provider === 'shipprime').length };
