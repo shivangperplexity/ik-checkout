@@ -105,10 +105,22 @@ async function addrSay(env, to, text, orderName) {
   return r;
 }
 
+/* The owner's test of the order message (admin oc_test): the reply the customer would get, without the customer's
+   edit link and without changing the order. Only for the number and order of the last test, for 2 hours. */
+async function addrTestTap(env, row, rep) {
+  const t = await env.DB.prepare("SELECT v FROM settings WHERE k='oc_test_owner'").first().catch(() => null);
+  let x; try { x = JSON.parse(String(t?.v || '{}')); } catch { return; }
+  if (!x.phone || rep.from !== '91' + x.phone || String(x.order) !== String(row.order_id) || Date.now() / 1000 - Number(x.at) > 7200) return;
+  const tag = '(Test, order not changed) ';
+  if (rep.action === 'OK') return addrSay(env, rep.from, `${tag}Perfect, order ${row.order_name} will be delivered to this address. We'll message you when it ships.`, row.order_name);
+  return addrSay(env, rep.from, `${tag}Update the delivery address for order ${row.order_name} here:\nhttps://inkkulture.in/pages/my-order (the customer gets the link for their own order)\n\nIt takes 30 seconds. The link only works for this order.`, row.order_name);
+}
+
 export async function handleAddressReply(env0, rep) {
   const env = rep.phoneId ? Object.assign(Object.create(null), env0, { REPLY_ROUTE: { via: 'meta', phoneId: rep.phoneId } }) : env0;
   const row = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(rep.orderId).first();
-  if (!row || rep.from !== '91' + row.phone) return;
+  if (!row) return;
+  if (rep.from !== '91' + row.phone) return addrTestTap(env, row, rep);
   const to = '91' + row.phone;
   try {
     if (rep.action === 'OK') {

@@ -246,7 +246,7 @@ export async function metaSendTemplate(env, { name, phone, keys, values, image, 
     /* COD confirmation buttons -> CONFIRM / CANCEL; the refused-delivery question (lib/ndr-ask.js) -> NDR_YES / NDR_NO */
     /* order check (lib/wa-oc.js): Confirm / Edit address / Cancel (asks again); delivery day: tomorrow / pick a date */
     const t2 = b.text || '';
-    const act = qrKind === 'oc' ? (/edit|address/i.test(t2) ? 'ADDR_EDIT' : /cancel/i.test(t2) ? 'OC_CANCEL' : 'OC_OK')
+    const act = qrKind === 'oc' ? (/edit|address/i.test(t2) ? 'ADDR_EDIT' : /\bpay\b|online/i.test(t2) ? 'OC_PAY' : /cancel/i.test(t2) ? 'OC_CANCEL' : 'OC_OK')
       : qrKind === 'dt' ? (/reschedule|other date|another/i.test(t2) ? 'DT_RESCHED' : 'DT_OK')
       : qrKind === 'addr' ? (/edit|change|badl/i.test(b.text || '') ? 'ADDR_EDIT' : 'ADDR_OK') : qrKind === 'ndr' ? (no ? 'NDR_NO' : 'NDR_YES') : (no ? 'CANCEL' : 'CONFIRM');
     components.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: act + ':' + orderId }] });

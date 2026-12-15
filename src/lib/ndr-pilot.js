@@ -422,7 +422,7 @@ export async function submitMissingTemplates(env) {
     const { metaTemplate, clearMetaCache } = await import('./whatsapp.js');
     clearMetaCache();
     /* order check + delivery tomorrow (15 Dec 2026, lib/notify-templates.js) */
-    if (!(await metaTemplate(env, 'ik_order_confirm_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_delivery_tomorrow_v1').catch(() => undefined))) {
+    if (!(await metaTemplate(env, 'ik_order_confirm_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_delivery_tomorrow_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_order_confirm_v2').catch(() => undefined))) {
       const nt = await action('notify_templates_submit')(env, {});
       out.notify = (nt.created || []).map((x) => `${x.name}: ${x.status}${x.error ? ' (' + x.error + ')' : ''}`);
     }

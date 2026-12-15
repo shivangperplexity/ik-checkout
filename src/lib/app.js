@@ -584,7 +584,7 @@ async function handleWa(req, env, ctx, pre) {
       const others = [];
       for (const e of payload.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) {
         const p = m.button?.payload || m.interactive?.button_reply?.id || m.interactive?.list_reply?.id || '';
-        if (/^(CONFIRM|CANCEL|ADDR_OK|ADDR_EDIT|NDR_YES|NDR_NO|OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED|DT_DATE):/.test(p)) continue;
+        if (/^(CONFIRM|CANCEL|ADDR_OK|ADDR_EDIT|NDR_YES|NDR_NO|OC_OK|OC_PAY|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED|DT_DATE):/.test(p)) continue;
         const text = m.button?.text || m.interactive?.button_reply?.title || m.text?.body || '';
         const from = String(m.from || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
         if (text && /^\d{10}$/.test(from)) others.push({ from, text: String(text).slice(0, 300), via: 'meta', phoneId: String(c.value?.metadata?.phone_number_id || '') });

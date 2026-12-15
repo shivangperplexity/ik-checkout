@@ -2869,7 +2869,7 @@ const ACTIONS = {
     const { fireTrigger } = await import('./whatsapp.js');
     const pay = String(Math.max(0, Math.round((Number(o.total_paise) - (Number(o.advance_paise) || 0)) / 100)));
     const f = await withSettingsFresh(env);
-    const key = b.which === 'delivery_tomorrow' ? 'delivery_tomorrow' : 'order_confirm';
+    const key = ['delivery_tomorrow', 'order_confirm_pay'].includes(b.which) ? b.which : 'order_confirm';
     const vars = key === 'delivery_tomorrow' ? { name: o.first_name || 'there', amount: pay } : { name: o.first_name || 'there', order: o.order_name, total: pay, address: [o.city, o.pincode].filter(Boolean).join(', ') + ' (test)' };
     await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('oc_test_owner', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ phone: to, order: String(o.order_id), at: now() })).run();
     return { ok: true, key, vars, result: await fireTrigger(f, key, { to, vars, orderId: String(o.order_id), orderName: o.order_name + ' (test)', force: true }) };
@@ -3540,7 +3540,7 @@ export async function runAutomations(env) {
         const { bulkOffer } = await import('./wa-convert.js');
         try { res.bulk = await bulkOffer(await withSettingsFresh(env), ids, { until: Number(b.until) || now() + 7200 }); res.bulk.ids = ids.length; } catch (e) { res.bulk = { error: e.message }; }
       } else if (b.which === 'convert') { try { res.convert = await ACTIONS.convert_test(env, { to: b.to, order: b.order || '' }); } catch (e) { res.convert = { error: e.message }; } }
-      else for (const which of ['order_confirm', 'delivery_tomorrow']) { try { res[which] = (await ACTIONS.oc_test(env, { ...b, which })).result; } catch (e) { res[which] = { error: e.message }; } }
+      else for (const which of (b.which ? [b.which] : ['order_confirm', 'delivery_tomorrow'])) { try { res[which] = (await ACTIONS.oc_test(env, { ...b, which })).result; } catch (e) { res[which] = { error: e.message }; } }
       await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('oc_test_last', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: now(), ...res })).run();
     }
   } catch (e) { console.error('oc test', e.message); }
@@ -3548,9 +3548,9 @@ export async function runAutomations(env) {
   try {
     const { claim } = await import('./once.js');
     const prev = await env.DB.prepare("SELECT v FROM settings WHERE k='tpl_status_new'").first().catch(() => null);
-    const done = prev && !/PENDING|IN_REVIEW|MISSING/.test(String(prev.v));
+    const names = ['ik_order_confirm_v1', 'ik_delivery_tomorrow_v1', 'ship_delivery_failed_v2', 'ndr_nudge_v2', 'ndr_rescheduled_v2', 'ndr_last_attempt_v2', 'ik_order_confirm_v2'];
+    const done = prev && names.every((n) => String(prev.v).includes(n)) && !/PENDING|IN_REVIEW|MISSING/.test(String(prev.v));
     if (!done && await claim(env, 'tplst:' + Math.floor(now() / 600), 600)) {
-      const names = ['ik_order_confirm_v1', 'ik_delivery_tomorrow_v1', 'ship_delivery_failed_v2', 'ndr_nudge_v2', 'ndr_rescheduled_v2', 'ndr_last_attempt_v2'];
       const { templateDetails } = await import('./wa-migrate.js');
       const rows = await templateDetails(env, env.WA_WABA_ID, names);
       const st = Object.fromEntries(names.map((n) => { const r = rows.find((x) => x.name === n); return [n, r ? r.status + (r.rejected_reason && r.rejected_reason !== 'NONE' ? ' ' + r.rejected_reason : '') : 'MISSING']; }));

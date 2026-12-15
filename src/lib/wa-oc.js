@@ -5,6 +5,8 @@
 //   Confirm My Order -> OC_OK:<id>      order confirmed + address confirmed
 //   Edit Address -> ADDR_EDIT:<id>  the address page (lib/wa-address.js), only while not packed
 //   Cancel Order -> OC_CANCEL:<id>  asks once more: Yes, cancel (OC_CANCEL_YES) / No, keep it (OC_KEEP)
+// ik_order_confirm_v2 (trigger order_confirm_pay, plain COD while the pay-online offer is on) adds
+//   Pay Online & Save 20% -> OC_PAY:<id>  the inkkulture.in pay page in the chat (lib/wa-convert.js payTap)
 // Delivery day (delivery_tomorrow the day before the expected delivery, and every failed-delivery message):
 //   I'll receive it tomorrow  -> DT_OK:<id>       failed delivery: re-attempt; before delivery: a thank-you
 //   Reschedule for other date -> DT_RESCHED:<id>  a list of dates -> DT_DATE:<id>:<YYYY-MM-DD>
@@ -33,7 +35,7 @@ export function parseOcReplies(payload) {
   const out = [];
   for (const e of payload?.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) {
     const id = String(m.button?.payload || m.interactive?.button_reply?.id || m.interactive?.list_reply?.id || '');
-    let hit = /^(OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED):(\d{1,25})$/.exec(id);
+    let hit = /^(OC_OK|OC_PAY|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED):(\d{1,25})$/.exec(id);
     const phoneId = String(c.value?.metadata?.phone_number_id || '');
     if (hit) { out.push({ action: hit[1], orderId: hit[2], from: String(m.from || ''), phoneId }); continue; }
     hit = /^DT_DATE:(\d{1,25}):(\d{4}-\d{2}-\d{2})$/.exec(id);
@@ -41,7 +43,7 @@ export function parseOcReplies(payload) {
   }
   return out;
 }
-export const OC_PAYLOAD = /^(OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED|DT_DATE):/;
+export const OC_PAYLOAD = /^(OC_OK|OC_PAY|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED|DT_DATE):/;
 
 /* in-chat buttons / list (the customer just tapped, so the 24 h window is open); plain text if that fails */
 async function interactive(env, phone, interactive, fallback) {
@@ -67,6 +69,20 @@ async function interactive0(env, phone, interactive, fallback) {
   }
   return sendText(env, '91' + phone, fallback);
 }
+const rs = (p) => '₹' + (Math.round(Number(p) || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+/* the pay-online answer: a "Pay ₹… Online" button to the inkkulture.in pay page (never the Razorpay link itself) */
+async function payMessage(env, phone, orderName, p, tag = '') {
+  const { untilText } = await import('./wa-convert.js');
+  const text = `${tag}Pay ${rs(p.q.payable)} online for order ${orderName} instead of ${rs(p.q.total)} cash on delivery and save ${rs(p.q.discount)}.\n\nThis offer is valid till ${untilText(p.exp)}. If you don't pay online, your order ships as Cash on Delivery as planned.`;
+  return interactive(env, phone, { type: 'cta_url', body: { text }, footer: { text: 'Secure payment on inkkulture.in' }, action: { name: 'cta_url', parameters: { display_text: `Pay ${rs(p.q.payable)} Online`.slice(0, 20), url: p.link } } },
+    `${text}\n\nPay here: ${p.link}`);
+}
+const payState = (orderName, state) => ({
+  paid: `Order ${orderName} is already paid online ✅ Nothing more to do.`,
+  expired: `The pay-online offer for order ${orderName} has ended. Your order ships as Cash on Delivery as planned.`,
+  booked: `Order ${orderName} is already packed for shipping, so it stays Cash on Delivery.`,
+  cancelled: `Order ${orderName} is cancelled.`,
+}[state] || `Online payment isn't available for order ${orderName}. It stays Cash on Delivery as planned.`);
 const buttons = (text, list) => ({ type: 'button', body: { text }, action: { buttons: list.map(([id, title]) => ({ type: 'reply', reply: { id, title: title.slice(0, 20) } })) } });
 
 /** The order check, falling back to the older trigger (cod_placed / cod_confirm) until Meta approves it. */
@@ -74,6 +90,20 @@ export async function fireOrderConfirm(env, fallbackKey, args) {
   const { fireTrigger, metaTemplate } = await import('./whatsapp.js');
   const { triggerConfig } = await import('./settings.js');
   const cfg = triggerConfig(env, 'order_confirm');
+  /* plain COD while the pay-online offer is on: the message with the pay button (ik_order_confirm_v2) once approved;
+     sending it opens the offer window (packing waits for it) so no separate offer message goes out */
+  const pc = triggerConfig(env, 'order_confirm_pay');
+  if (cfg.enabled && pc.enabled && args.orderId) {
+    try {
+      const { convertCfg } = await import('./convert-cfg.js');
+      const row = convertCfg(env).mode === 'on' ? await env.DB.prepare('SELECT method, advance_paise, converted_at FROM orders WHERE order_id=?').bind(String(args.orderId)).first() : null;
+      if (row && row.method === 'cod' && !(Number(row.advance_paise) > 0) && !row.converted_at && (await metaTemplate(env, pc.name).catch(() => null))?.status === 'APPROVED') {
+        const r = await fireTrigger(env, 'order_confirm_pay', args);
+        if (r.ok) { const { openOffer } = await import('./wa-convert.js'); await openOffer(env, args.orderId).catch((e) => console.error('open offer', e.message)); }
+        if (r.ok || r.skipped === 'duplicate' || r.deferred || r.skipped === 'nophone') return r;
+      }
+    } catch (e) { console.error('order confirm pay', e.message); }
+  }
   let ready = false;
   if (cfg.enabled) { try { ready = (await metaTemplate(env, cfg.name))?.status === 'APPROVED'; } catch { ready = false; } }
   if (ready) {
@@ -125,6 +155,13 @@ export async function handleOcReply(env0, rep) {
       const r = await selfCancel(env, o, 'whatsapp');
       return log(r.state || 'done');
     }
+    if (rep.action === 'OC_PAY') {
+      const { payTap } = await import('./wa-convert.js');
+      const p = await payTap(env, o.order_id);
+      if (p.state === 'open') { await payMessage(env, o.phone, o.order_name, p); return log('pay-link-sent'); }
+      await say(env, to, payState(o.order_name, p.state));
+      return log('pay-' + p.state);
+    }
     /* delivery day */
     const s = await live(env, o.order_id);
     const pay = due(o);
@@ -174,6 +211,13 @@ async function testTap(env, o, rep) {
   const from = String(rep.from).replace(/\D/g, '');
   if (!x.phone || from !== '91' + x.phone || String(x.order) !== String(o.order_id) || now() - Number(x.at) > 7200) return;
   const to = from, tag = '(Test, order not changed) ';
+  if (rep.action === 'OC_PAY') {
+    /* a real test link (not stored on the order, so paying it changes nothing), sent the way the customer gets it */
+    const { sendTestOffer } = await import('./wa-convert.js');
+    const r = await sendTestOffer(env, { to: x.phone, order: o.order_name, quiet: true }).catch((e) => ({ error: e.message }));
+    if (r.error) return say(env, to, tag + 'Pay link failed: ' + r.error);
+    return payMessage(env, x.phone, o.order_name, { q: { payable: r.payable, total: r.total, discount: r.discount }, exp: r.expires_at, link: r.link }, tag);
+  }
   if (rep.action === 'OC_CANCEL') return interactive(env, x.phone, buttons(`Are you sure you want to cancel order ${o.order_name}?`, [[`OC_CANCEL_YES:${o.order_id}`, 'Yes, cancel it'], [`OC_KEEP:${o.order_id}`, 'No, keep my order']]), 'Are you sure?');
   if (rep.action === 'DT_RESCHED') { const ds = dateChoices(); return interactive(env, x.phone, { type: 'list', body: { text: `Which day suits you for order ${o.order_name}?` }, action: { button: 'Pick a date', sections: [{ title: 'Delivery date', rows: ds.map((d) => ({ id: `DT_DATE:${o.order_id}:${d}`, title: nice(d) })) }] } }, 'Pick a date'); }
   const pay = due(o), name = o.first_name ? ' ' + o.first_name : '';

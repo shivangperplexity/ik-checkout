@@ -129,6 +129,18 @@ export const ORDER_CONFIRM_V1 = {
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
   ],
 };
+/* 15 Dec 2026 (owner): the order check with the pay-online offer in the same message, short so WhatsApp shows it
+   whole. Quick replies only, in the owner's order; "Pay Online & Save 20%" answers in the chat with the
+   inkkulture.in pay page (lib/wa-oc.js OC_PAY). 20% = settings.convert.pct (match on). Sent only to plain COD orders
+   while the offer is on; the older ik_order_confirm_v1 + separate offer until Meta approves this one. */
+export const ORDER_CONFIRM_V2 = {
+  name: 'ik_order_confirm_v2', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hi {{1}}, your Ink Kulture order {{2}} (₹{{3}}, COD) is placed! 🎉\n\n📍 {{4}}\n\nPlease confirm your order so we can ship it. Pay online within 2 hours and save 20%.',
+      example: { body_text: [['Riya', '#3120', '399', 'Flat 5, Sai Residency, Sector 18, Ulwe, Navi Mumbai 410206']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm COD Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Pay Online & Save 20%' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
+  ],
+};
 export const DT_BUTTONS = { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: "I'll receive it tomorrow" }, { type: 'QUICK_REPLY', text: 'Reschedule for other date' }] };
 export const DELIVERY_TOMORROW_V1 = {
   name: 'ik_delivery_tomorrow_v1', language: 'en', category: 'UTILITY',
@@ -149,4 +161,4 @@ export const SHIP_FAILED_V2 = {
   ],
 };
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2];

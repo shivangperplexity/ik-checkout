@@ -51,7 +51,7 @@ export async function parseKey(env, k) {
 export async function storePayLink(env, orderId) {
   const k = await payKey(env, orderId);
   if (!k) return '';
-  const store = String(env.STORE_URL || '').replace(/\/$/, '');
+  const store = String(env.STORE_URL || 'https://www.inkkulture.in').replace(/\/$/, '');
   return store ? `${store}/pages/pay?k=${k}` : (await payLink(env, orderId));
 }
 
@@ -500,7 +500,7 @@ export const validity = (min) => (min % 60 === 0 ? `${min / 60} hour${min === 60
 /** Free in-chat message with a "Pay ₹… now" button (only inside the 24 h window, Cloud API). */
 async function sendCta(env, row, q, link, minutes, until = '') {
   const body = `Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\n${until ? `This offer is valid till ${until}, before your parcel ships.` : `This offer is valid for the next ${validity(minutes)} only.`} Prepaid orders are packed and shipped first.`;
-  const res = await fetch(`https://graph.facebook.com/v21.0/${env.WA_PHONE_ID}/messages`, {
+  const res = await fetch(`https://graph.facebook.com/v21.0/${env.REPLY_ROUTE?.phoneId || env.WA_PHONE_ID}/messages`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.WA_TOKEN}` },
     body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: '91' + row.phone, type: 'interactive',
       interactive: { type: 'cta_url', body: { text: body }, footer: { text: 'Ink Kulture · secure online payment' }, action: { name: 'cta_url', parameters: { display_text: `Pay ${inr(q.payable)} now`.slice(0, 20), url: link } } } }),
@@ -509,6 +509,48 @@ async function sendCta(env, row, q, link, minutes, until = '') {
   if (!res.ok || j.error) throw new Error(j.error?.message || 'HTTP ' + res.status);
   await logMsg(env, { direction: 'out', phone: row.phone, trigger: 'cod_to_prepaid', template: 'in-chat pay button', status: 'sent', wamid: j.messages?.[0]?.id || '', orderName: row.order_name, preview: `${body}\n\n[ Pay ${inr(q.payable)} now ] button → ${link}` });
   return { ok: true };
+}
+
+/** Razorpay Payment Link for exactly this amount, expiring with the offer; the pay page sends the customer to it. */
+async function makeRzpLink(env, row, q, exp) {
+  if (!rzpReady(env)) throw new Error('Razorpay keys missing: cannot make the pay link');
+  const txnid = `IKL${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+  const l = await rzpPayLink(env, { txnid, paise: q.payable, expireBy: exp, desc: `Ink Kulture order ${row.order_name}: ${inr(q.discount)} off for paying online`,
+    name: row.first_name, phone: row.phone, orderId: row.order_id, callbackUrl: `${env.WORKER_URL}/api/wa/rzp-return` });
+  await env.DB.prepare('UPDATE orders SET convert_txnid=?, convert_pct=?, convert_payable_paise=?, convert_link_id=?, convert_link_url=? WHERE order_id=?')
+    .bind(txnid, q.pct, q.payable, l.id, l.short_url, row.order_id).run();
+  return l;
+}
+
+/** The order message with the pay button went out (ik_order_confirm_v2): the offer is open from now for
+    `window_min` (packing / booking waits), and the separate offer message is not sent. */
+export async function openOffer(env, orderId) {
+  const c = convertCfg(env), t = now();
+  await env.DB.prepare('UPDATE orders SET convert_offer_at=?, convert_expires_at=?, convert_pct=? WHERE order_id=? AND convert_offer_at IS NULL AND converted_at IS NULL')
+    .bind(t, t + (c.window_min || c.minutes) * 60, c.pct, String(orderId)).run();
+}
+
+/**
+ * "Pay Online & Save" tapped on the order message: { state: 'open', q, exp, link } with the inkkulture.in pay page
+ * (the Razorpay link made or reused behind it), else the state (paid | expired | booked | cancelled | not_cod | off).
+ */
+export async function payTap(env0, orderId) {
+  const env = env0.SETTINGS ? env0 : await withSettings(env0);
+  const c = convertCfg(env), t = now();
+  const st = await offerState(env, orderId);
+  if (st.state !== 'open') return { state: st.state };
+  const row = st.row;
+  if (c.mode !== 'on' && !row.convert_offer_at) return { state: 'off' };
+  const exp = Number(row.convert_expires_at) > t ? Number(row.convert_expires_at) : t + (c.window_min || c.minutes) * 60;
+  if (exp - t < 5 * 60) return { state: 'expired' };
+  const pct = Number(row.convert_pct) || c.pct;
+  const q = await quoteConversion(env, row, pct);
+  if (q.cancelled) return { state: 'cancelled' };
+  if (q.fulfilled) return { state: 'booked' };
+  if (q.missing || /^paid|partial/i.test(q.financial)) return { state: /^paid/i.test(q.financial) ? 'paid' : 'not_cod' };
+  await env.DB.prepare('UPDATE orders SET convert_offer_at=COALESCE(convert_offer_at, ?), convert_expires_at=?, convert_pct=? WHERE order_id=?').bind(t, exp, pct, String(row.order_id)).run();
+  if (c.gateway === 'rzp_link' && !(row.convert_link_url && Number(row.convert_payable_paise) === Number(q.payable))) await makeRzpLink(env, row, q, exp);
+  return { state: 'open', q, exp, link: await storePayLink(env, row.order_id) };
 }
 
 /** One order: quote, open the window, send (in-chat when we can, else the template). */
@@ -524,17 +566,10 @@ export async function sendOffer(env, row, c = convertCfg(env), { expiresAt = 0, 
     await env.DB.prepare('UPDATE orders SET convert_expires_at=? WHERE order_id=?').bind(t, row.order_id).run().catch(() => {});
     return { skipped: true };
   }
+  /* 15 Dec 2026 (owner): the customer always gets the inkkulture.in pay page, never the Razorpay link itself;
+     the page's Pay button goes to the Razorpay link through /api/convert/go */
   let link = await storePayLink(env, row.order_id);
-  if (c.gateway === 'rzp_link') {
-    /* Razorpay Payment Link for exactly this amount, expiring with the offer; the pay page sends the customer to it */
-    if (!rzpReady(env)) throw new Error('Razorpay keys missing: cannot make the pay link');
-    const txnid = `IKL${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
-    const l = await rzpPayLink(env, { txnid, paise: q.payable, expireBy: exp, desc: `Ink Kulture order ${row.order_name}: ${inr(q.discount)} off for paying online`,
-      name: row.first_name, phone: row.phone, orderId: row.order_id, callbackUrl: `${env.WORKER_URL}/api/wa/rzp-return` });
-    await env.DB.prepare('UPDATE orders SET convert_txnid=?, convert_pct=?, convert_payable_paise=?, convert_link_id=?, convert_link_url=? WHERE order_id=?')
-      .bind(txnid, q.pct, q.payable, l.id, l.short_url, row.order_id).run();
-    link = l.short_url || link;
-  }
+  if (c.gateway === 'rzp_link') { const l = await makeRzpLink(env, row, q, exp); if (!link) link = l.short_url; }
   const lastIn = await env.DB.prepare("SELECT ts FROM messages WHERE phone=? AND direction='in' ORDER BY id DESC LIMIT 1").bind(String(row.phone)).first();
   const { viaG4w } = await import('./whatsapp.js');
   if (!templateOnly && lastIn && Number(lastIn.ts) > t - 23 * 3600 && !viaG4w(env) && env.WA_PHONE_ID && env.WA_TOKEN) {
@@ -619,7 +654,7 @@ export async function handleConvertGo(req, env0) {
  * window) and sends the offer text with the link to `to`. The link is not stored on the order, so paying it never
  * marks the real order paid.
  */
-export async function sendTestOffer(env0, { to, order = '', rupees: fixed = 0 } = {}) {
+export async function sendTestOffer(env0, { to, order = '', rupees: fixed = 0, quiet = false } = {}) {
   const env = await withSettings(env0);
   const c = convertCfg(env);
   const phone = String(to || '').replace(/\D/g, '').slice(-10);
@@ -643,6 +678,7 @@ export async function sendTestOffer(env0, { to, order = '', rupees: fixed = 0 } 
   await env.DB.prepare('ALTER TABLE convert_tests ADD COLUMN IF NOT EXISTS phone TEXT').run();
   await env.DB.prepare('INSERT INTO convert_tests (tid, order_id, link_id, link_url, pct, total, payable, expires_at, created_at, phone) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .bind(tid, String(row.order_id), l.id, l.short_url, q.pct, q.total, q.payable, exp, t, phone).run();
+  if (quiet) return { ok: true, link: payUrl, order: row.order_name, total: q.total, discount: q.discount, payable: q.payable, expires_at: exp };
   const text = `[TEST] Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\nThis offer is valid till ${untilText(exp, t)}, before your parcel ships. Prepaid orders are packed and shipped first.\n\nPay ${inr(q.payable)} now: ${payUrl}`;
   const r = await sendText(env, '91' + phone, text);
   await logMsg(env, { direction: 'out', phone, trigger: 'cod_to_prepaid', template: 'test (rzp link)', status: r?.ok ? 'sent' : 'failed', wamid: r?.id || '', orderName: row.order_name, preview: text }).catch(() => {});
