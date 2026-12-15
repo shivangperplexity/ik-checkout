@@ -34,9 +34,10 @@ export function parseOcReplies(payload) {
   for (const e of payload?.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) {
     const id = String(m.button?.payload || m.interactive?.button_reply?.id || m.interactive?.list_reply?.id || '');
     let hit = /^(OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED):(\d{1,25})$/.exec(id);
-    if (hit) { out.push({ action: hit[1], orderId: hit[2], from: String(m.from || '') }); continue; }
+    const phoneId = String(c.value?.metadata?.phone_number_id || '');
+    if (hit) { out.push({ action: hit[1], orderId: hit[2], from: String(m.from || ''), phoneId }); continue; }
     hit = /^DT_DATE:(\d{1,25}):(\d{4}-\d{2}-\d{2})$/.exec(id);
-    if (hit) out.push({ action: 'DT_DATE', orderId: hit[1], date: hit[2], from: String(m.from || '') });
+    if (hit) out.push({ action: 'DT_DATE', orderId: hit[1], date: hit[2], from: String(m.from || ''), phoneId });
   }
   return out;
 }
@@ -44,6 +45,16 @@ export const OC_PAYLOAD = /^(OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESC
 
 /* in-chat buttons / list (the customer just tapped, so the 24 h window is open); plain text if that fails */
 async function interactive(env, phone, interactive, fallback) {
+  const r = await interactive0(env, phone, interactive, fallback);
+  const shown = [interactive.body?.text, ...(interactive.action?.buttons || []).map((x) => '[' + x.reply.title + ']'), ...(interactive.action?.sections || []).flatMap((sx) => sx.rows.map((x) => '[' + x.title + ']'))].filter(Boolean).join(' ');
+  await outLog(env, phone, r, shown);
+  return r;
+}
+async function outLog(env, phone, r, text) {
+  await logMsg(env, { direction: 'out', phone: String(phone).slice(-10), trigger: 'reply', template: 'oc-reply', status: r?.ok ? 'accepted' : 'failed', wamid: r?.id || '', error: r?.ok ? '' : String(r?.error || r?.skipped || ''), preview: text }).catch(() => {});
+}
+async function say(env, phone91, text) { const r = await sendText(env, phone91, text); await outLog(env, phone91, r, text); return r; }
+async function interactive0(env, phone, interactive, fallback) {
   if (env.WA_PHONE_ID && env.WA_TOKEN) {
     try {
       const res = await fetch(`https://graph.facebook.com/v21.0/${env.REPLY_ROUTE?.phoneId || env.WA_PHONE_ID}/messages`, {
@@ -78,7 +89,9 @@ async function live(env, orderId) {
 }
 
 /** One tap. Never throws. */
-export async function handleOcReply(env, rep) {
+export async function handleOcReply(env0, rep) {
+  /* answer from the number the customer wrote to (Meta opens the 24 h window only there) */
+  const env = rep.phoneId ? Object.assign(Object.create(null), env0, { REPLY_ROUTE: { via: 'meta', phoneId: rep.phoneId } }) : env0;
   const o = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(String(rep.orderId)).first().catch(() => null);
   if (!o) return;
   if (String(rep.from).replace(/\D/g, '') !== '91' + o.phone) return testTap(env, o, rep);
@@ -88,21 +101,21 @@ export async function handleOcReply(env, rep) {
     if (rep.action === 'OC_OK' || rep.action === 'OC_KEEP') {
       const { applyAction } = await import('./wa-g4w.js');
       const r = o.method === 'cod' ? await applyAction(env, o, 'CONFIRM') : 'not-cod';
-      if (r === 'already-cancelled') { await sendText(env, to, `Order ${o.order_name} is already cancelled. You can order again anytime at inkkulture.in`); return log(r); }
+      if (r === 'already-cancelled') { await say(env, to, `Order ${o.order_name} is already cancelled. You can order again anytime at inkkulture.in`); return log(r); }
       await env.DB.prepare('DELETE FROM wa_pending WHERE order_id=?').bind(String(o.order_id)).run().catch(() => {});
       if (rep.action === 'OC_OK') {
-        await sendText(env, to, `Thank you${name}! Order ${o.order_name} is confirmed and we'll pack it for this address. We'll message you when it ships.`);
+        await say(env, to, `Thank you${name}! Order ${o.order_name} is confirmed and we'll pack it for this address. We'll message you when it ships.`);
         await log('confirmed');
         const { offerAfterAddress } = await import('./wa-convert.js');
         await offerAfterAddress(env, o.order_id).catch((e) => console.error('offer after confirm', e.message));
       } else {
-        await sendText(env, to, `Great${name}, order ${o.order_name} stays and we'll pack it soon. If the address needs a change, tap Edit Address in the message above.`);
+        await say(env, to, `Great${name}, order ${o.order_name} stays and we'll pack it soon. If the address needs a change, tap Edit Address in the message above.`);
         await log('kept');
       }
       return;
     }
     if (rep.action === 'OC_CANCEL') {
-      if (o.status === 'cancelled') { await sendText(env, to, `Order ${o.order_name} is already cancelled.`); return log('already-cancelled'); }
+      if (o.status === 'cancelled') { await say(env, to, `Order ${o.order_name} is already cancelled.`); return log('already-cancelled'); }
       await interactive(env, o.phone, buttons(`Are you sure you want to cancel order ${o.order_name}?`, [[`OC_CANCEL_YES:${o.order_id}`, 'Yes, cancel it'], [`OC_KEEP:${o.order_id}`, 'No, keep my order']]),
         `Are you sure you want to cancel order ${o.order_name}? Reply CANCEL to cancel it, or YES to keep it.`);
       return log('asked-again');
@@ -122,8 +135,8 @@ export async function handleOcReply(env, rep) {
       return log('dates-sent');
     }
     const date = rep.action === 'DT_DATE' ? rep.date : '';
-    if (date && (date < addDays(day(now()), 1) || date > addDays(day(now()), 10))) { await sendText(env, to, 'That date is no longer available. Please pick another one.'); return log('date-expired'); }
-    if (!s) { await sendText(env, to, `Thanks${name}! Order ${o.order_name} is not with the courier right now. Reply here if you need help.`); return log('no-shipment'); }
+    if (date && (date < addDays(day(now()), 1) || date > addDays(day(now()), 10))) { await say(env, to, 'That date is no longer available. Please pick another one.'); return log('date-expired'); }
+    if (!s) { await say(env, to, `Thanks${name}! Order ${o.order_name} is not with the courier right now. Reply here if you need help.`); return log('no-shipment'); }
     if (s.stage === 'ndr') {
       /* a failed delivery: book the re-attempt (ShipPrime: goes in with tonight's NDR action, lib/sp-ndr.js) */
       try {
@@ -133,23 +146,23 @@ export async function handleOcReply(env, rep) {
       } catch (e) { console.error('dt pilot', e.message); }
       const { customerNdr } = await import('./wa-ndr.js');
       const r = await customerNdr(env, { orderId: o.order_id, what: 'reattempt', date, via: 'button', force: true });
-      await sendText(env, to, r.status === 'no-shipment' ? `Order ${o.order_name} is not waiting with the courier any more. Reply here if you need help.`
+      await say(env, to, r.status === 'no-shipment' ? `Order ${o.order_name} is not waiting with the courier any more. Reply here if you need help.`
         : `Done${name}! We've asked the courier to deliver order ${o.order_name} ${date ? 'on ' + nice(date) : 'again'}.${pay ? ` Please keep ₹${pay} ready.` : ''} The delivery partner calls before coming.`);
       return log(r.status);
     }
     if (rep.action === 'DT_OK') {
-      await sendText(env, to, `Thank you${name}! ${pay ? `Please keep ₹${pay} ready and` : 'Please'} answer the delivery partner's call tomorrow, even if it's an unknown number.`);
+      await say(env, to, `Thank you${name}! ${pay ? `Please keep ₹${pay} ready and` : 'Please'} answer the delivery partner's call tomorrow, even if it's an unknown number.`);
       return log('will-receive');
     }
     /* a later day before the first attempt: kept for the courier. The courier may still come first; if that attempt
        fails, the re-attempt is booked for this day (Shiprocket: as the deferred date; ShipPrime: re-opened the night before) */
     await env.DB.prepare('UPDATE shipments SET ndr_date=?, updated_at=? WHERE order_id=? AND awb=?').bind(date, now(), String(o.order_id), s.awb).run();
     if (s.provider === 'shipprime') { const S = await import('./sp-ndr.js'); await S.queueChoice(env, s.awb, { date }).catch(() => {}); }
-    await sendText(env, to, `Noted${name}! We've asked for order ${o.order_name} to be delivered on ${nice(date)}. If the courier still calls before that, you can receive it then too, or tell them to come on ${nice(date)}.`);
+    await say(env, to, `Noted${name}! We've asked for order ${o.order_name} to be delivered on ${nice(date)}. If the courier still calls before that, you can receive it then too, or tell them to come on ${nice(date)}.`);
     return log('date ' + date);
   } catch (e) {
     await log('failed', { error: String(e.message || e).slice(0, 300) });
-    await sendText(env, to, `We could not update order ${o.order_name} automatically. Our team will message you shortly.`).catch(() => {});
+    await say(env, to, `We could not update order ${o.order_name} automatically. Our team will message you shortly.`).catch(() => {});
   }
 }
 
@@ -171,7 +184,7 @@ async function testTap(env, o, rep) {
     DT_OK: `Thank you${name}! ${pay ? `Please keep ₹${pay} ready and` : 'Please'} answer the delivery partner's call tomorrow, even if it's an unknown number.`,
     DT_DATE: `Noted${name}! We've asked for order ${o.order_name} to be delivered on ${rep.date ? nice(rep.date) : ''}.`,
   }[rep.action];
-  if (text) await sendText(env, to, tag + text);
+  if (text) await say(env, to, tag + text);
 }
 
 /* ---------- the day before the expected delivery ---------- */
