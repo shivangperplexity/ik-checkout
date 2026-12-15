@@ -3525,6 +3525,16 @@ export async function runAutomations(env) {
       if (r.error || (r.skipped && !/outside|waiting for/.test(r.skipped))) console.error('sp ndr cron', JSON.stringify(r));
     }
   } catch (e) { console.error('sp ndr', e); }
+  /* a test send asked for from the database (settings 'oc_test_req' = {"order","to"}): both new templates, once */
+  try {
+    const q = await env.DB.prepare("DELETE FROM settings WHERE k='oc_test_req' RETURNING v").first().catch(() => null);
+    if (q) {
+      const b = JSON.parse(String(q.v));
+      const res = {};
+      for (const which of ['order_confirm', 'delivery_tomorrow']) { try { res[which] = (await ACTIONS.oc_test(env, { ...b, which })).result; } catch (e) { res[which] = { error: e.message }; } }
+      await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('oc_test_last', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: now(), ...res })).run();
+    }
+  } catch (e) { console.error('oc test', e.message); }
   /* status of the 15 Dec templates, kept in settings 'tpl_status_new' every 10 min until all are decided */
   try {
     const { claim } = await import('./once.js');
