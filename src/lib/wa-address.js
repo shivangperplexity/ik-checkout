@@ -93,20 +93,27 @@ export function parseAddrReplies(payload) {
   for (const e of payload.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) {
     const id = m.interactive?.button_reply?.id || m.button?.payload || '';
     const hit = /^ADDR_(OK|EDIT):(\d{1,25})$/.exec(id);
-    if (hit) out.push({ action: hit[1], orderId: hit[2], from: String(m.from || '') });
+    if (hit) out.push({ action: hit[1], orderId: hit[2], from: String(m.from || ''), phoneId: String(c.value?.metadata?.phone_number_id || '') });
   }
   return out;
 }
 
 /** Step 2. */
-export async function handleAddressReply(env, rep) {
+async function addrSay(env, to, text, orderName) {
+  const r = await sendText(env, to, text);
+  await logMsg(env, { direction: 'out', phone: String(to).slice(-10), trigger: 'reply', template: 'addr-reply', status: r?.ok ? 'accepted' : 'failed', orderName, wamid: r?.id || '', error: r?.ok ? '' : String(r?.error || r?.skipped || ''), preview: text }).catch(() => {});
+  return r;
+}
+
+export async function handleAddressReply(env0, rep) {
+  const env = rep.phoneId ? Object.assign(Object.create(null), env0, { REPLY_ROUTE: { via: 'meta', phoneId: rep.phoneId } }) : env0;
   const row = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(rep.orderId).first();
   if (!row || rep.from !== '91' + row.phone) return;
   const to = '91' + row.phone;
   try {
     if (rep.action === 'OK') {
       await addTags(env, gidOf(row.order_id), ['address-confirmed']).catch(() => {});
-      await sendText(env, to, `Perfect, order ${row.order_name} will be delivered to this address. We'll message you when it ships.`);
+      await addrSay(env, to, `Perfect, order ${row.order_name} will be delivered to this address. We'll message you when it ships.`, row.order_name);
       await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'address', template: 'ADDR_OK', status: 'address-confirmed', orderName: row.order_name });
       const { offerAfterAddress } = await import('./wa-convert.js');
       await offerAfterAddress(env, row.order_id);
@@ -114,13 +121,13 @@ export async function handleAddressReply(env, rep) {
     }
     const o = await orderDetail(env, row.order_id);
     if (!(await canEdit(env, o, row.order_id)).ok) {
-      await sendText(env, to, `Order ${row.order_name} has already been ${o?.cancelledAt ? 'cancelled' : 'picked up by the courier'}, so the address can't be changed here. Reply with the correct address and our team will help.`);
+      await addrSay(env, to, `Order ${row.order_name} has already been ${o?.cancelledAt ? 'cancelled' : 'picked up by the courier'}, so the address can't be changed here. Reply with the correct address and our team will help.`, row.order_name);
       await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'address', template: 'ADDR_EDIT', status: 'too-late', orderName: row.order_name });
       return;
     }
     const link = await addrLink(env, row.order_id);
-    await sendText(env, to, `Update the delivery address for order ${row.order_name} here:\n${link}\n\nIt takes 30 seconds. The link only works for this order.`);
-    await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'address', template: 'ADDR_EDIT', status: 'link-sent', orderName: row.order_name });
+    const r = await addrSay(env, to, `Update the delivery address for order ${row.order_name} here:\n${link}\n\nIt takes 30 seconds. The link only works for this order.`, row.order_name);
+    await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'address', template: 'ADDR_EDIT', status: r?.ok ? 'link-sent' : 'send-failed', orderName: row.order_name });
   } catch (e) {
     await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'address', template: 'ADDR_' + rep.action, status: 'failed', orderName: row.order_name, error: String(e.message || e) }).catch(() => {});
   }
