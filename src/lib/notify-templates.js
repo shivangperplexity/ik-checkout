@@ -126,7 +126,7 @@ export const ORDER_CONFIRM_V1 = {
   components: [
     { type: 'BODY', text: 'Hey {{1}}! 🖤\n\nYour new tattoo is just a few days away!\n\n📦 Order ID: {{2}}\n💵 Pay on delivery: ₹{{3}}\n📍 Address: {{4}}\n\nBefore we pack your tattoo, please confirm that your address is correct and you’ll receive the parcel.\n\nWith love,\nTeam Ink Kulture',
       example: { body_text: [['Riya', '#3120', '399', 'Flat 5, Sai Residency, Sector 18, Ulwe, Navi Mumbai 410206']] } },
-    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: '✅ Confirm My Order' }, { type: 'QUICK_REPLY', text: '📍 Edit Address' }, { type: 'QUICK_REPLY', text: '❌ Cancel Order' }] },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
   ],
 };
 export const DT_BUTTONS = { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: "I'll receive it tomorrow" }, { type: 'QUICK_REPLY', text: 'Reschedule for other date' }] };

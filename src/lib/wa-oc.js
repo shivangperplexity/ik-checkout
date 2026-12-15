@@ -1,9 +1,10 @@
 // src/lib/wa-oc.js — buttons of the order check and the delivery-day messages (15 Dec 2026, owner's wording).
 //
 // Order check (template ik_order_confirm_v1, trigger order_confirm), right after a COD order:
-//   ✅ Confirm My Order  -> OC_OK:<id>      order confirmed + address confirmed
-//   📍 Edit Address      -> ADDR_EDIT:<id>  the address page (lib/wa-address.js), only while not packed
-//   ❌ Cancel Order      -> OC_CANCEL:<id>  asks once more: Yes, cancel (OC_CANCEL_YES) / No, keep it (OC_KEEP)
+//   (Meta allows no emoji on buttons, so the three buttons go without the owner's ✅ 📍 ❌.)
+//   Confirm My Order -> OC_OK:<id>      order confirmed + address confirmed
+//   Edit Address -> ADDR_EDIT:<id>  the address page (lib/wa-address.js), only while not packed
+//   Cancel Order -> OC_CANCEL:<id>  asks once more: Yes, cancel (OC_CANCEL_YES) / No, keep it (OC_KEEP)
 // Delivery day (delivery_tomorrow the day before the expected delivery, and every failed-delivery message):
 //   I'll receive it tomorrow  -> DT_OK:<id>       failed delivery: re-attempt; before delivery: a thank-you
 //   Reschedule for other date -> DT_RESCHED:<id>  a list of dates -> DT_DATE:<id>:<YYYY-MM-DD>
