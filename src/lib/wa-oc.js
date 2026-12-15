@@ -73,7 +73,8 @@ const rs = (p) => '₹' + (Math.round(Number(p) || 0) / 100).toLocaleString('en-
 /* the pay-online answer: a "Pay ₹… Online" button to the inkkulture.in pay page (never the Razorpay link itself) */
 async function payMessage(env, phone, orderName, p, tag = '') {
   const { untilText } = await import('./wa-convert.js');
-  const text = `${tag}Pay ${rs(p.q.payable)} online for order ${orderName} instead of ${rs(p.q.total)} cash on delivery and save ${rs(p.q.discount)}.\n\nThis offer is valid till ${untilText(p.exp)}. If you don't pay online, your order ships as Cash on Delivery as planned.`;
+  /* same words as the offer after Confirm (lib/wa-convert.js sendCta) */
+  const text = `${tag}Limited-time offer for order ${orderName} ⏳\n\nPay ${rs(p.q.payable)} online instead of ${rs(p.q.total)} cash on delivery and save ${rs(p.q.discount)}. Valid till ${untilText(p.exp)}.\n\nPrefer Cash on Delivery? Just ignore this message, your order ships as planned.`;
   return interactive(env, phone, { type: 'cta_url', body: { text }, footer: { text: 'Secure payment on inkkulture.in' }, action: { name: 'cta_url', parameters: { display_text: `Pay ${rs(p.q.payable)} Online`.slice(0, 20), url: p.link } } },
     `${text}\n\nPay here: ${p.link}`);
 }
@@ -211,7 +212,8 @@ async function testTap(env, o, rep) {
   const from = String(rep.from).replace(/\D/g, '');
   if (!x.phone || from !== '91' + x.phone || String(x.order) !== String(o.order_id) || now() - Number(x.at) > 7200) return;
   const to = from, tag = '(Test, order not changed) ';
-  if (rep.action === 'OC_PAY') {
+  if (rep.action === 'OC_PAY' || rep.action === 'OC_OK') {
+    if (rep.action === 'OC_OK') await say(env, to, `${tag}Thank you${o.first_name ? ' ' + o.first_name : ''}! Order ${o.order_name} is confirmed and we'll pack it for this address. We'll message you when it ships.`);
     /* a real test link (not stored on the order, so paying it changes nothing), sent the way the customer gets it */
     const { sendTestOffer } = await import('./wa-convert.js');
     const r = await sendTestOffer(env, { to: x.phone, order: o.order_name, quiet: true }).catch((e) => ({ error: e.message }));
