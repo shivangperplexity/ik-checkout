@@ -3532,7 +3532,8 @@ export async function runAutomations(env) {
     if (q) {
       const b = JSON.parse(String(q.v));
       const res = {};
-      for (const which of ['order_confirm', 'delivery_tomorrow']) { try { res[which] = (await ACTIONS.oc_test(env, { ...b, which })).result; } catch (e) { res[which] = { error: e.message }; } }
+      if (b.which === 'convert') { try { res.convert = await ACTIONS.convert_test(env, { to: b.to, order: b.order || '' }); } catch (e) { res.convert = { error: e.message }; } }
+      else for (const which of ['order_confirm', 'delivery_tomorrow']) { try { res[which] = (await ACTIONS.oc_test(env, { ...b, which })).result; } catch (e) { res[which] = { error: e.message }; } }
       await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('oc_test_last', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: now(), ...res })).run();
     }
   } catch (e) { console.error('oc test', e.message); }
