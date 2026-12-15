@@ -3532,7 +3532,14 @@ export async function runAutomations(env) {
     if (q) {
       const b = JSON.parse(String(q.v));
       const res = {};
-      if (b.which === 'convert') { try { res.convert = await ACTIONS.convert_test(env, { to: b.to, order: b.order || '' }); } catch (e) { res.convert = { error: e.message }; } }
+      if (b.which === 'convert_bulk') {
+        /* the pay-online offer to recent COD orders that are not packed or booked yet (owner, 15 Dec 2026) */
+        const ids = (await env.DB.prepare(`SELECT o.order_id FROM orders o WHERE o.method='cod' AND o.status='placed' AND o.converted_at IS NULL AND COALESCE(o.advance_paise,0)=0
+            AND o.packed_at IS NULL AND o.shipped_at IS NULL AND o.order_id IS NOT NULL AND o.created_at > ?
+            AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id=o.order_id AND LENGTH(COALESCE(s.awb,''))>0 AND COALESCE(s.status,'')<>'cancelled')`).bind(Number(b.since) || now() - 86400).all()).results.map((r) => String(r.order_id));
+        const { bulkOffer } = await import('./wa-convert.js');
+        try { res.bulk = await bulkOffer(await withSettingsFresh(env), ids, { until: Number(b.until) || now() + 7200 }); res.bulk.ids = ids.length; } catch (e) { res.bulk = { error: e.message }; }
+      } else if (b.which === 'convert') { try { res.convert = await ACTIONS.convert_test(env, { to: b.to, order: b.order || '' }); } catch (e) { res.convert = { error: e.message }; } }
       else for (const which of ['order_confirm', 'delivery_tomorrow']) { try { res[which] = (await ACTIONS.oc_test(env, { ...b, which })).result; } catch (e) { res[which] = { error: e.message }; } }
       await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('oc_test_last', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: now(), ...res })).run();
     }
