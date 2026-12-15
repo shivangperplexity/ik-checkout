@@ -3525,6 +3525,19 @@ export async function runAutomations(env) {
       if (r.error || (r.skipped && !/outside|waiting for/.test(r.skipped))) console.error('sp ndr cron', JSON.stringify(r));
     }
   } catch (e) { console.error('sp ndr', e); }
+  /* status of the 15 Dec templates, kept in settings 'tpl_status_new' every 10 min until all are decided */
+  try {
+    const { claim } = await import('./once.js');
+    const prev = await env.DB.prepare("SELECT v FROM settings WHERE k='tpl_status_new'").first().catch(() => null);
+    const done = prev && !/PENDING|IN_REVIEW|MISSING/.test(String(prev.v));
+    if (!done && await claim(env, 'tplst:' + Math.floor(now() / 600), 600)) {
+      const names = ['ik_order_confirm_v1', 'ik_delivery_tomorrow_v1', 'ship_delivery_failed_v2', 'ndr_nudge_v2', 'ndr_rescheduled_v2', 'ndr_last_attempt_v2'];
+      const { templateDetails } = await import('./wa-migrate.js');
+      const rows = await templateDetails(env, env.WA_WABA_ID, names);
+      const st = Object.fromEntries(names.map((n) => { const r = rows.find((x) => x.name === n); return [n, r ? r.status + (r.rejected_reason && r.rejected_reason !== 'NONE' ? ' ' + r.rejected_reason : '') : 'MISSING']; }));
+      await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('tpl_status_new', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: now(), ...st })).run();
+    }
+  } catch (e) { console.error('tpl status', e.message); }
   /* the day before the expected delivery: "Delivery Tomorrow" with the tattoo's picture (COD, lib/wa-oc.js) */
   try { const { tomorrowSweep } = await import('./wa-oc.js'); const r = await tomorrowSweep(env); if (r.sent?.length || r.failed?.length) out.deliveryTomorrow = r; } catch (e) { console.error('delivery tomorrow', e.message); }
   /* ads autopilot (lib/ads-auto.js): night pause 23-06 IST, daily +₹50/100 on the best ad set, one strong reel → ad per day */
