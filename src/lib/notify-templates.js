@@ -141,6 +141,17 @@ export const ORDER_CONFIRM_V2 = {
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm COD Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Pay Online & Save 20%' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
   ],
 };
+/* 15 Dec 2026 (owner): one reminder 4 hours after the order check if the customer has not tapped Confirm
+   (lib/oc-reminder.js). Same three buttons, so taps work exactly like the first message. Not in ALL until the
+   owner okays the wording; then it is added there and submitted. */
+export const ORDER_CONFIRM_REMINDER_V1 = {
+  name: 'ik_order_confirm_reminder_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hey {{1}}! 🖤\n\nYour Ink Kulture order {{2}} (₹{{3}}, pay on delivery) is still waiting for your confirmation.\n\nTap Confirm My Order so we can pack and ship it. If the address needs a change, tap Edit Address.\n\nTeam Ink Kulture',
+      example: { body_text: [['Riya', '#3120', '399']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
+  ],
+};
 export const DT_BUTTONS = { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: "I'll receive it tomorrow" }, { type: 'QUICK_REPLY', text: 'Reschedule for other date' }] };
 export const DELIVERY_TOMORROW_V1 = {
   name: 'ik_delivery_tomorrow_v1', language: 'en', category: 'UTILITY',

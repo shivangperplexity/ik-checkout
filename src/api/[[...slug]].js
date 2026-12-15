@@ -62,6 +62,8 @@ export default {
       await autoCancelStale(env).catch((e) => console.error('autoCancelStale', e));
       /* one hour after an unconfirmed COD order: "confirm or it is cancelled in 48 h" (lib/cod-warning.js) */
       await (async () => { const { withSettings } = await import('../lib/settings.js'); const { codWarnings } = await import('../lib/cod-warning.js'); const r = await codWarnings(await withSettings(env)); if (r.sent || r.failed) console.log('cod warnings', JSON.stringify(r)); })().catch((e) => console.error('codWarnings', e.message));
+      /* 4 hours after the order check with no tap: one reminder (lib/oc-reminder.js) */
+      await (async () => { const { withSettings } = await import('../lib/settings.js'); const { ocReminders } = await import('../lib/oc-reminder.js'); const r = await ocReminders(await withSettings(env)); if (r.sent || r.failed) console.log('oc reminders', JSON.stringify(r)); })().catch((e) => console.error('ocReminders', e.message));
       /* abandoned-checkout watcher (lib/abandon-watch.js): queues new / retry / high-intent nudges every 10 min */
       await (async () => { const { withSettings } = await import('../lib/settings.js'); const { watchAbandoned } = await import('../lib/abandon-watch.js'); const r = await watchAbandoned(await withSettings(env)); if (!r.skipped) console.log('abandon watch', JSON.stringify(r)); })().catch((e) => console.error('watchAbandoned', e.message));
       /* Shiprocket's RTO score for new orders (lib/sr-risk.js), shown on To ship */
