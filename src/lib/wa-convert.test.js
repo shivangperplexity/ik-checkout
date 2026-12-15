@@ -4,7 +4,7 @@ import { convertCfg, discountOrder, payKey, parseKey } from './wa-convert.js';
 
 test('settings: dashboard wins, legacy env still works, values clamped', () => {
   assert.deepEqual(convertCfg({ SETTINGS: { convert: { mode: 'on', pct: 90, delay_min: -5, hours: 500, match: true, window_min: 0, gateway: 'payu', bonus_rs: 0 } } }),
-    { mode: 'on', pct: 50, delay_min: 1, hours: 72, minutes: 30, template: 'cod_prepaid_offer_v3', match: true, window_min: 0, bonus_rs: 0, tiers: [[0, 10], [500, 15]], gateway: 'payu' });
+    { mode: 'on', pct: 50, delay_min: 1, hours: 72, minutes: 30, template: 'cod_prepaid_offer_v3', match: true, window_min: 0, bonus_rs: 0, tiers: [[0, 10], [500, 15]], gateway: 'payu', after_confirm: true });
   /* Dec 2026 defaults: 60 min after the order, 2 h Razorpay link, checkout tier + ₹20 */
   const d = convertCfg({ SETTINGS: { convert: { mode: 'on' } } });
   assert.deepEqual([d.delay_min, d.window_min, d.bonus_rs, d.match, d.gateway], [60, 120, 20, 'tier', 'rzp_link']);
