@@ -8,7 +8,7 @@
    (120) after it is sent; packing / booking waits while the link is live. `match: 'tier'`: the saving = the COD fee back
    + the checkout's prepaid tier (`tiers`: [from ₹, %], 10% below ₹500, 15% from ₹500, on the products) + `bonus_rs`. */
 export const CONVERT_DEFAULTS = { mode: 'off', pct: 20, minutes: 30, delay_min: 60, hours: 12, match: 'tier', window_min: 120, bonus_rs: 20,
-  tiers: [[0, 10], [500, 15]], gateway: 'rzp_link', template: 'cod_prepaid_offer_v3' };
+  tiers: [[0, 10], [500, 15]], gateway: 'rzp_link', template: 'cod_prepaid_offer_v3', after_confirm: true };
 /** The checkout's prepaid tier % for this products amount (paise). */
 export function tierPct(tiers, productsPaise) {
   const list = (Array.isArray(tiers) && tiers.length ? tiers : CONVERT_DEFAULTS.tiers).map(([f, p]) => [Number(f) || 0, Number(p) || 0]).sort((a, b) => a[0] - b[0]);
@@ -32,5 +32,7 @@ export function convertCfg(env) {
     bonus_rs: Math.max(0, Math.min(500, Number(s.bonus_rs) || 0)),
     tiers: Array.isArray(s.tiers) && s.tiers.length ? s.tiers : CONVERT_DEFAULTS.tiers,
     gateway: s.gateway === 'rzp_link' ? 'rzp_link' : 'payu',
+    /* 15 Dec 2026 (owner): the offer goes only to customers who tap Confirm on the order check, right after the tap */
+    after_confirm: s.after_confirm !== false,
   };
 }

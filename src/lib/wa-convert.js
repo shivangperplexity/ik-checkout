@@ -499,15 +499,16 @@ export const validity = (min) => (min % 60 === 0 ? `${min / 60} hour${min === 60
 
 /** Free in-chat message with a "Pay ₹… now" button (only inside the 24 h window, Cloud API). */
 async function sendCta(env, row, q, link, minutes, until = '') {
-  const body = `Hi ${row.first_name || 'there'}! Pay for order ${row.order_name} online now and save ${inr(q.discount)}: ${inr(q.payable)} instead of ${inr(q.total)} cash on delivery.\n\n${until ? `This offer is valid till ${until}, before your parcel ships.` : `This offer is valid for the next ${validity(minutes)} only.`} Prepaid orders are packed and shipped first.`;
+  /* 15 Dec 2026 (owner): a limited-time offer, plainly optional */
+  const body = `Limited-time offer for order ${row.order_name} ⏳\n\nPay ${inr(q.payable)} online instead of ${inr(q.total)} cash on delivery and save ${inr(q.discount)}. Valid till ${until || untilText(now() + minutes * 60)}.\n\nPrefer Cash on Delivery? Just ignore this message, your order ships as planned.`;
   const res = await fetch(`https://graph.facebook.com/v21.0/${env.REPLY_ROUTE?.phoneId || env.WA_PHONE_ID}/messages`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.WA_TOKEN}` },
     body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: '91' + row.phone, type: 'interactive',
-      interactive: { type: 'cta_url', body: { text: body }, footer: { text: 'Ink Kulture · secure online payment' }, action: { name: 'cta_url', parameters: { display_text: `Pay ${inr(q.payable)} now`.slice(0, 20), url: link } } } }),
+      interactive: { type: 'cta_url', body: { text: body }, footer: { text: 'Secure payment on inkkulture.in' }, action: { name: 'cta_url', parameters: { display_text: `Pay ${inr(q.payable)} Online`.slice(0, 20), url: link } } } }),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok || j.error) throw new Error(j.error?.message || 'HTTP ' + res.status);
-  await logMsg(env, { direction: 'out', phone: row.phone, trigger: 'cod_to_prepaid', template: 'in-chat pay button', status: 'sent', wamid: j.messages?.[0]?.id || '', orderName: row.order_name, preview: `${body}\n\n[ Pay ${inr(q.payable)} now ] button → ${link}` });
+  await logMsg(env, { direction: 'out', phone: row.phone, trigger: 'cod_to_prepaid', template: 'in-chat pay button', status: 'sent', wamid: j.messages?.[0]?.id || '', orderName: row.order_name, preview: `${body}\n\n[ Pay ${inr(q.payable)} Online ] button → ${link}` });
   return { ok: true };
 }
 
@@ -694,7 +695,7 @@ export async function offerAfterAddress(env, orderId) {
     const c = convertCfg(env);
     if (c.mode !== 'on') return { skipped: 'off' };
     /* Nov 2026: the offer goes out 3 minutes after the order (offerAfterOrder), not on address confirmation */
-    if (c.delay_min > 0) return { skipped: 'sent after the order' };
+    if (!c.after_confirm && c.delay_min > 0) return { skipped: 'sent after the order' };
     const st = await offerState(env, orderId);
     if (st.state !== 'open' || st.row.convert_offer_at || st.row.status !== 'placed') return { skipped: st.state === 'open' ? 'already offered' : st.state };
     /* claim it first: a double tap on "Address is correct" sends one offer */
@@ -719,7 +720,7 @@ export async function offerPrepaidConversion(env0) {
   const t = now();
   let linkPaid = 0;
   try { if (rzpReady(env)) linkPaid = await sweepLinks(env); } catch (e) { console.error('sweepLinks', e.message); }
-  if (c.mode === 'on') return { ...(await offerAfterOrder(env, c, t)), link_paid: linkPaid };
+  if (c.mode === 'on') return c.after_confirm ? { offered: 0, skipped: 'sent on confirm', link_paid: linkPaid } : { ...(await offerAfterOrder(env, c, t)), link_paid: linkPaid };
   const { results } = await env.DB.prepare(
     `SELECT o.* FROM orders o LEFT JOIN shipments s ON s.order_id=o.order_id AND LENGTH(COALESCE(s.awb,'')) > 0 AND COALESCE(s.status,'')<>'cancelled'
      WHERE s.order_id IS NULL AND o.method='cod' AND o.status='placed' AND o.converted_at IS NULL AND COALESCE(o.advance_paise,0)=0
