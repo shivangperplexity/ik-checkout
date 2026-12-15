@@ -82,7 +82,7 @@ export async function refreshShipment(env, rec, raw = null, options = {}) {
       picked_at=CASE WHEN ?::boolean AND picked_at IS NULL THEN ?::bigint ELSE picked_at END,
       delivered_at=CASE WHEN ?::text='delivered' AND delivered_at IS NULL THEN ?::bigint ELSE delivered_at END,
       rto=CASE WHEN ?::text='rto' THEN TRUE ELSE rto END,
-      attempts=COALESCE(?::int, attempts), attempt_notes=COALESCE(NULLIF(?::text,''), attempt_notes) WHERE order_id=?`)
+      attempts=NULLIF(GREATEST(COALESCE(attempts,0), COALESCE(?::int,0)),0), attempt_notes=COALESCE(NULLIF(?::text,''), attempt_notes) WHERE order_id=?`)
     .bind(stage, s.text.slice(0, 160), t, s.edd, picked, Math.min(t, s.pickedTs || t), stage, Math.min(t, s.lastTs || t), stage, s.attempts ?? null, String(s.attemptNotes || '').slice(0, 400), String(rec.order_id)).run();
   /* tracking email: Shopify's own notification when the stage moves (once per stage) */
   if (stage !== rec.stage) await mailStage(env, rec, stage);

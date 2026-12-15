@@ -19,7 +19,9 @@
  * Nothing here invents offers, threats or dates: every line is true for that order.
  */
 import { sendText, logMsg, fireTrigger, viaG4w } from './whatsapp.js';
-import { customerNdr, ndrLink, ndrKey } from './wa-ndr.js';
+import { customerNdr } from './wa-ndr.js';
+/* "I'll receive it tomorrow" / "Reschedule for other date" (handled in lib/wa-oc.js) */
+const dtButtons = (orderId) => [{ id: `DT_OK:${orderId}`, title: 'Receive it tomorrow' }, { id: `DT_RESCHED:${orderId}`, title: 'Pick another date' }];
 import { ndrCfg, classifyNdr } from './ndr-rules.js';
 import { codDue, cfg as partialCfg } from './partial-cod.js';
 
@@ -331,7 +333,6 @@ export async function refuseOrSave(env, ctx, { objection = '', via = 'reply' } =
 
 /** A question or anything else while the parcel is in NDR: answered, and steered back to a delivery. */
 async function answerOther(env, ctx, text) {
-  const link = await ndrLink(env, ctx.order_id).catch(() => '');
   const due = dueOf(ctx);
   const booked = ctx.ndr_choice === 'reattempt' && Number(ctx.ndr_choice_at || 0) >= Number(ctx.ndr?.first_seen || 0) - 3600;
   const state = booked ? `A new delivery attempt is already booked ${whenText(ctx.ndr_date)}.` : `The last delivery attempt failed (courier's reason: ${ctx.ndr_reason || 'not given'}) and the parcel is waiting with the courier.`;
@@ -339,7 +340,7 @@ async function answerOther(env, ctx, text) {
   try { W = await import('./wa-ai.js'); } catch { /* no assistant */ }
   if (W && W.aiOn(env)) {
     const note = `This customer's order ${ctx.order_name} is in a failed-delivery situation. ${state} Amount to pay at delivery: ${due ? rupees(due) : 'nothing, it is prepaid'}.
-Goal: get the parcel delivered. Answer their message briefly and kindly from the store knowledge, then ${booked ? 'remind them of the booked day and ask them to keep their phone on' : 'ask them to reply YES for delivery on the next working day, or to tell you a day, a new address or another number for the courier'}${link ? `; they can also use ${link}` : ''}.
+Goal: get the parcel delivered. Answer their message briefly and kindly from the store knowledge, then ${booked ? 'remind them of the booked day and ask them to keep their phone on' : 'ask them to reply YES for delivery on the next working day, or to tell you a day, a new address or another number for the courier'}.
 Never threaten, never invent offers, discounts or dates. Do not say a team member will reply and do not use [HANDOFF]: you handle this chat. If they want to cancel, tell them to reply CANCEL.`;
     try {
       const a = await W.aiAnswer(env, { phone: ctx.phone, text, note });
@@ -349,7 +350,7 @@ Never threaten, never invent offers, discounts or dates. Do not say a team membe
   }
   const msg = booked
     ? `Order ${ctx.order_name}: ${state} ${due ? `Please keep ${rupees(due)} ready and your phone on.` : 'Please keep your phone on.'} Reply with a different day, address or number if you need to change it.`
-    : `Order ${ctx.order_name} could not be delivered last time and is waiting with the courier. Reply YES and we'll deliver it on the next working day, or tell us a day, a new address or another number to call.${link ? ' You can also choose here: ' + link : ''}`;
+    : `Order ${ctx.order_name} could not be delivered last time and is waiting with the courier. Reply YES and we'll deliver it on the next working day, or tell us a day, a new address or another number to call.`;
   await say(env, ctx, msg, 'ndr-answer');
 }
 
@@ -420,6 +421,11 @@ export async function submitMissingTemplates(env) {
     out.ndr = (r.created || []).map((x) => `${x.name}: ${x.status}${x.error ? ' (' + x.error + ')' : ''}`);
     const { metaTemplate, clearMetaCache } = await import('./whatsapp.js');
     clearMetaCache();
+    /* order check + delivery tomorrow (15 Dec 2026, lib/notify-templates.js) */
+    if (!(await metaTemplate(env, 'ik_order_confirm_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_delivery_tomorrow_v1').catch(() => undefined))) {
+      const nt = await action('notify_templates_submit')(env, {});
+      out.notify = (nt.created || []).map((x) => `${x.name}: ${x.status}${x.error ? ' (' + x.error + ')' : ''}`);
+    }
     if (!(await metaTemplate(env, 'review_request_v1').catch(() => undefined))) {
       const rv = await action('review_template')(env, {});
       out.review = (rv.created || []).map((x) => `${x.name}: ${x.status}${x.error ? ' (' + x.error + ')' : ''}`);
@@ -443,28 +449,27 @@ export async function submitMissingTemplates(env) {
 async function nudge(env, r) {
   const items = itemsOf(r);
   if (await lastIn(env, r.phone) > now() - WINDOW) {
-    const link = await ndrLink(env, r.order_id).catch(() => '');
-    const text = `Hi ${r.first_name || 'there'}, your Ink Kulture order ${r.order_name} (${items}) is packed and waiting with the courier. The last delivery attempt didn't go through.\n\nTap below and we'll send it again on the next working day, or reply with a day, a new address or another number to call.${link ? '\n' + link : ''}`;
-    const res = await say(env, r, text, 'ndr-nudge', [{ id: `NDR_YES:${r.order_id}`, title: 'Deliver it to me' }], 'ndr-pilot');
+    const text = `Hi ${r.first_name || 'there'}, your Ink Kulture order ${r.order_name} (${items}) is packed and waiting with the courier. The last delivery attempt didn't go through.\n\nTap below and we'll send it to you tomorrow, or pick another date. You can also reply with a new address or another number to call.`;
+    const res = await say(env, r, text, 'ndr-nudge', dtButtons(r.order_id), 'ndr-pilot');
     return res.ok ? { ok: true } : { ok: false, error: res.error };
   }
   const ready = await templateReady(env, 'ndr_nudge');
   if (!ready.ok) return ready;
-  return fireTrigger(env, 'ndr_nudge', { to: r.phone, vars: { name: r.first_name || 'there', order: r.order_name, items, ndrkey: await ndrKey(env, r.order_id) }, orderId: String(r.order_id), orderName: r.order_name });
+  return fireTrigger(env, 'ndr_nudge', { to: r.phone, vars: { name: r.first_name || 'there', order: r.order_name, items }, orderId: String(r.order_id), orderName: r.order_name });
 }
 
 async function tell(env, r, last) {
   const when = whenText(r.ndr_date), amount = amountText(r);
   if (await lastIn(env, r.phone) > now() - WINDOW) {
     const text = last
-      ? `Hi ${r.first_name || 'there'}, the courier is making the final delivery attempt for order ${r.order_name} ${when}. If it can't be delivered this time, the parcel goes back and the order will be cancelled. Amount to pay at delivery: ${amount}. Tap below to confirm you'll be there.`
-      : `Hi ${r.first_name || 'there'}, we've asked the courier to deliver order ${r.order_name} again ${when}. Amount to pay at delivery: ${amount}. Please keep your phone on, the delivery partner calls before coming. Tap below to confirm you'll be there.`;
-    const res = await say(env, r, text, last ? 'ndr-last' : 'ndr-booked', [{ id: `NDR_YES:${r.order_id}`, title: "Yes, I'll receive it" }], 'ndr-pilot');
+      ? `Hi ${r.first_name || 'there'}, the courier is making the final delivery attempt for order ${r.order_name} ${when}. If it can't be delivered this time, the parcel goes back and the order will be cancelled. Amount to pay at delivery: ${amount}. Tap below to confirm you'll be there, or pick another date.`
+      : `Hi ${r.first_name || 'there'}, we've asked the courier to deliver order ${r.order_name} again ${when}. Amount to pay at delivery: ${amount}. Please keep your phone on, the delivery partner calls before coming. Tap below to confirm you'll be there, or pick another date.`;
+    const res = await say(env, r, text, last ? 'ndr-last' : 'ndr-booked', dtButtons(r.order_id), 'ndr-pilot');
     return res.ok ? { ok: true } : { ok: false, error: res.error };
   }
   const ready = await templateReady(env, last ? 'ndr_last_attempt' : 'ndr_rescheduled');
   if (!ready.ok) return ready;
-  return fireTrigger(env, last ? 'ndr_last_attempt' : 'ndr_rescheduled', { to: r.phone, vars: { name: r.first_name || 'there', order: r.order_name, when, amount, ndrkey: await ndrKey(env, r.order_id) }, orderId: String(r.order_id), orderName: r.order_name });
+  return fireTrigger(env, last ? 'ndr_last_attempt' : 'ndr_rescheduled', { to: r.phone, vars: { name: r.first_name || 'there', order: r.order_name, when, amount }, orderId: String(r.order_id), orderName: r.order_name });
 }
 
 /** Nudges and re-attempt announcements. Runs after the NDR rules on every cron; only 9 am to 9 pm IST (quiet = on). */
@@ -516,32 +521,32 @@ export async function pilotSweep(env, cfg = ndrCfg(env)) {
 
 /* ---------------- WhatsApp templates (outside the 24 h window) ---------------- */
 
-/** The three templates, ready for Meta. base = this app's URL (the button opens /api/wa/ndr). */
-export function pilotTemplates(base) {
-  const b = String(base || '').replace(/\/$/, '');
-  const url = { type: 'URL', url: `${b}/api/wa/ndr?k={{1}}`, example: [`${b}/api/wa/ndr?k=6123456789012.a1b2c3d4e5f6`] };
+/** The three templates, ready for Meta. 15 Dec 2026 (owner): no link buttons (they opened ik-checkout.vercel.app);
+    "I'll receive it tomorrow" / "Reschedule for other date" quick replies instead, no return button (lib/wa-oc.js). */
+export function pilotTemplates() {
+  const btns = { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: "I'll receive it tomorrow" }, { type: 'QUICK_REPLY', text: 'Reschedule for other date' }] };
   return [
-    { name: 'ndr_nudge_v1', language: 'en', category: 'UTILITY', allow_category_change: true,
+    { name: 'ndr_nudge_v2', language: 'en', category: 'UTILITY', allow_category_change: true,
       components: [
         { type: 'HEADER', format: 'IMAGE' },
-        { type: 'BODY', text: 'Hi {{1}}, your Ink Kulture order {{2}} is packed and waiting with the courier: {{3}}.\n\nThe last delivery attempt did not go through. Tap below and we will send it to you again on the next working day, or pick a day and address that suit you.',
+        { type: 'BODY', text: 'Hi {{1}}, your Ink Kulture order {{2}} is packed and waiting with the courier: {{3}}.\n\nThe last delivery attempt did not go through. Tap below and we will send it to you tomorrow, or pick another date that suits you.',
           example: { body_text: [['Riya', '#1627', 'Phoenix Wings + Koi Fish']] } },
-        { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Deliver it to me' }, { ...url, text: 'Pick a day or address' }] },
+        btns,
       ] },
-    { name: 'ndr_rescheduled_v1', language: 'en', category: 'UTILITY', allow_category_change: true,
+    { name: 'ndr_rescheduled_v2', language: 'en', category: 'UTILITY', allow_category_change: true,
       components: [
-        { type: 'BODY', text: 'Hi {{1}}, we have asked the courier to deliver your Ink Kulture order {{2}} again {{3}}.\n\nAmount to pay at delivery: {{4}}.\n\nPlease keep your phone reachable, the delivery partner will call before coming. Tap below to confirm you will be there to receive it.',
+        { type: 'BODY', text: 'Hi {{1}}, we have asked the courier to deliver your Ink Kulture order {{2}} again {{3}}.\n\nAmount to pay at delivery: {{4}}.\n\nPlease keep your phone reachable, the delivery partner will call before coming. Tap below to confirm you will be there, or pick another date.',
           example: { body_text: [['Riya', '#1627', 'on Fri, 24 Oct', '₹399']] } },
-        { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: "Yes, I'll receive it" }, { ...url, text: 'Change day or address' }] },
+        btns,
       ] },
-    { name: 'ndr_last_attempt_v1', language: 'en', category: 'UTILITY', allow_category_change: true,
+    { name: 'ndr_last_attempt_v2', language: 'en', category: 'UTILITY', allow_category_change: true,
       components: [
-        { type: 'BODY', text: 'Hi {{1}}, the courier is making the final delivery attempt for your Ink Kulture order {{2}} {{3}}.\n\nIf it cannot be delivered this time, the parcel goes back and the order will be cancelled. Amount to pay at delivery: {{4}}.\n\nTap below to confirm you will be available to receive it.',
+        { type: 'BODY', text: 'Hi {{1}}, the courier is making the final delivery attempt for your Ink Kulture order {{2}} {{3}}.\n\nIf it cannot be delivered this time, the parcel goes back and the order will be cancelled. Amount to pay at delivery: {{4}}.\n\nTap below to confirm you will be available, or pick another date.',
           example: { body_text: [['Riya', '#1627', 'on Fri, 24 Oct', '₹399']] } },
-        { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: "Yes, I'll receive it" }, { ...url, text: 'Change day or address' }] },
+        btns,
       ] },
   ];
 }
-export const PILOT_TEMPLATE_NAMES = ['ndr_nudge_v1', 'ndr_rescheduled_v1', 'ndr_last_attempt_v1'];
+export const PILOT_TEMPLATE_NAMES = ['ndr_nudge_v2', 'ndr_rescheduled_v2', 'ndr_last_attempt_v2'];
 
 export { classifyNdr };

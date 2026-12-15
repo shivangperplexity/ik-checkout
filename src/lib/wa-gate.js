@@ -10,7 +10,7 @@
  */
 const now = () => Math.floor(Date.now() / 1000);
 const KEY = 'wa_pause';
-export const URGENT = new Set(['cod_confirm', 'cod_cancel_warning', 'prepaid_paid', 'ship_ofd', 'ship_failed', 'ndr_refused', 'creator_approved', 'admin_new_order', 'admin_high_risk']);
+export const URGENT = new Set(['cod_confirm', 'order_confirm', 'cod_cancel_warning', 'prepaid_paid', 'ship_ofd', 'ship_failed', 'ndr_refused', 'creator_approved', 'admin_new_order', 'admin_high_risk']);
 const FIRST = 20 * 60, MAX = 3 * 3600, PROBE_GAP = 4 * 60;
 export const RATE_LIMIT = /130429|rate limit hit/i;
 

@@ -119,4 +119,34 @@ export const ABANDON_EX_M = exTpl('checkout_reminder_ex_m_offer', 'Jaise woh chh
 export const ABANDON_EX_F = exTpl('checkout_reminder_ex_f_offer', 'Jaise woh chhod ke chala gaya, waise aap humein mat chhodo.\nPromise: hamara tattoo uss se zyada time tak tikega. 😉');
 export const ABANDON_EX_N = exTpl('checkout_reminder_ex_offer', 'Jo chhod ke gaye, unhe jaane do. Aap humein mat chhodo.\nHamara tattoo 2 hafte tak saath nibhata hai, kuch logon se toh zyada hi. 😉');
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2];
+/* 15 Dec 2026 (owner's wording): order + address check before packing, and the day-before-delivery note.
+   Positional variables, quick replies only (no links). Buttons: lib/wa-oc.js. */
+export const ORDER_CONFIRM_V1 = {
+  name: 'ik_order_confirm_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hey {{1}}! 🖤\n\nYour new tattoo is just a few days away!\n\n📦 Order ID: {{2}}\n💵 Pay on delivery: ₹{{3}}\n📍 Address: {{4}}\n\nBefore we pack your tattoo, please confirm that your address is correct and you’ll receive the parcel.\n\nWith love,\nTeam Ink Kulture',
+      example: { body_text: [['Riya', '#3120', '399', 'Flat 5, Sai Residency, Sector 18, Ulwe, Navi Mumbai 410206']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: '✅ Confirm My Order' }, { type: 'QUICK_REPLY', text: '📍 Edit Address' }, { type: 'QUICK_REPLY', text: '❌ Cancel Order' }] },
+  ],
+};
+export const DT_BUTTONS = { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: "I'll receive it tomorrow" }, { type: 'QUICK_REPLY', text: 'Reschedule for other date' }] };
+export const DELIVERY_TOMORROW_V1 = {
+  name: 'ik_delivery_tomorrow_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'HEADER', format: 'IMAGE' },
+    { type: 'BODY', text: 'Hey {{1}}! 👀\n\nRemember that tattoo you ordered? It’s almost yours!\n\nYour Ink Kulture parcel is expected to arrive tomorrow.\n\n💵 Amount payable: ₹{{2}}\n\nPlease keep the payment ready and answer the delivery partner’s call, even if it’s an unknown number.\n\nIf you’re away, someone at home can collect it for you. 🖤',
+      example: { body_text: [['Riya', '399']] } },
+    DT_BUTTONS,
+  ],
+};
+/* the failed-delivery message without a link: two quick replies instead (no return button) */
+export const SHIP_FAILED_V2 = {
+  name: 'ship_delivery_failed_v2', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hi {{1}}, the courier could not deliver your Ink Kulture order {{2}} this time.\n\nTap below if you will receive it tomorrow, or pick another date that suits you. Please keep your phone reachable, the delivery partner calls before coming.',
+      example: { body_text: [['Riya', '#3120']] } },
+    DT_BUTTONS,
+  ],
+};
+
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2];

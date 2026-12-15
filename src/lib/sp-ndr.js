@@ -83,6 +83,8 @@ export async function ndrOrders(env, { type = 'FAILED_DELIVERY', days = 30, pend
   return out.map((o) => ({
     sp_id: String(o.order_id), order: o.direct_shipper_order_id ? '#' + o.direct_shipper_order_id : '', awb: String(o.awb_number || ''), courier: o.tpl_vendor || '',
     status: o.order_status || '', reason: o.ndr_reason || '', attempts: Number(o.reattempt_count || 0), action_taken: !!o.is_action_taken,
+    /* reattempt_count counts re-attempts asked for, not delivery attempts: an open NDR after N failed tries shows N-1 */
+    tries: Math.max(1, Number(o.reattempt_count || 0) + (o.is_action_taken ? 0 : 1)),
     cod: o.payment_mode === 'COD' ? Number(o.collectible_amount || 0) : 0, updated: o.last_status_updated_at || '',
   }));
 }
@@ -105,9 +107,9 @@ export async function syncNdrStages(env, rows) {
   let n = 0;
   for (const o of rows.filter(isOpenNdr)) {
     if (!o.awb) continue;
-    const r = await env.DB.prepare(`UPDATE shipments SET stage='ndr', sp_ndr_at=?, sp_ndr_reason=?, attempt_notes=COALESCE(NULLIF(attempt_notes,''), ?)
+    const r = await env.DB.prepare(`UPDATE shipments SET stage='ndr', sp_ndr_at=?, sp_ndr_reason=?, attempt_notes=COALESCE(NULLIF(attempt_notes,''), ?), attempts=GREATEST(COALESCE(attempts,0), ?::int)
         WHERE awb=? AND provider='shipprime' AND COALESCE(stage,'') IN ('ofd','transit','ndr') AND COALESCE(status,'')<>'cancelled' RETURNING order_id`)
-      .bind(ts(o.updated) || now(), String(o.reason).slice(0, 160), String(o.reason).slice(0, 400), o.awb).all().catch(() => null);
+      .bind(ts(o.updated) || now(), String(o.reason).slice(0, 160), String(o.reason).slice(0, 400), o.tries || 1, o.awb).all().catch(() => null);
     if (r?.results?.length) n++;
   }
   return n;
@@ -134,39 +136,64 @@ export async function byAwb(env, awb) {
  * Cron: re-open every ShipPrime NDR with no action yet (once per attempt number), skipping parcels whose order we
  * cancelled and those whose customer chose return. 8 am - 11 pm IST, every 30 minutes.
  */
+/* The customer's new phone / address / day, kept until tonight's single action (settings row spndr_q:<awb>). */
+export async function queueChoice(env, awb, q) {
+  await env.DB.prepare("INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind('spndr_q:' + awb, JSON.stringify({ ...q, at: now() })).run();
+}
+async function queued(env, awbs) {
+  if (!awbs.length) return {};
+  const r = await env.DB.prepare(`SELECT k, v FROM settings WHERE k IN (${awbs.map(() => '?').join(',')})`).bind(...awbs.map((a) => 'spndr_q:' + a)).all().catch(() => ({ results: [] }));
+  return Object.fromEntries(r.results.filter((x) => typeof x.k === 'string' && x.k.startsWith('spndr_q:')).map((x) => { try { return [x.k.slice(8), JSON.parse(x.v)]; } catch { return [x.k.slice(8), {}]; } }));
+}
+
+/**
+ * Status sync every 30 minutes; the actions themselves only once a night (lib/ndr-night.js), one per NDR:
+ * the customer's new phone / address goes in first, then the re-attempt. A customer who picked a later day is
+ * re-opened on the night before that day.
+ */
 export async function autoReattempt(env, { force = false, dry = false } = {}) {
   const c = dashCfg(env);
   if (!c.token) return { skipped: 'no token' };
-  const m = (() => { const d = new Date((now() + 19800) * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
+  const N = await import('./ndr-night.js');
   const { claim, release } = await import('./once.js');
   if (!force && !(await claim(env, 'spndr:run:' + Math.floor(now() / 1800), 1800))) return { skipped: 'ran this half hour' };
   const rows = await ndrOrders(env, { days: 30 });
-  /* keep the Shipments tab honest round the clock, even when auto re-attempt is off or it is night */
+  /* keep the Shipments tab honest round the clock, even when auto re-attempt is off or it is daytime */
   const synced = await syncNdrStages(env, rows).catch((e) => { console.error('sp ndr sync', e.message); return 0; });
-  if (!c.auto && !force) return { skipped: 'off', synced };
-  if (!force && m < 6 * 60) return { skipped: 'outside 6 am - midnight', synced };
+  if (!force && !N.inNight(env)) return { skipped: `waiting for ${N.nightAt(env)} (NDR actions run once a night)`, synced };
   const list = rows.filter(isOpenNdr);
   const out = { open: list.length, synced, reopened: [], skipped: [], failed: [] };
   if (!list.length) return out;
   const awbs = list.map((o) => o.awb).filter(Boolean);
-  const ours = awbs.length ? Object.fromEntries((await env.DB.prepare(`SELECT s.awb, s.order_name, s.ndr_choice, s.ndr_by, s.ndr_choice_at, o.status AS order_status
+  const ours = awbs.length ? Object.fromEntries((await env.DB.prepare(`SELECT s.awb, s.order_id, s.order_name, s.ndr_choice, s.ndr_by, s.ndr_choice_at, s.ndr_date, o.status AS order_status, o.first_name, o.phone
       FROM shipments s LEFT JOIN orders o ON o.order_id=s.order_id WHERE s.awb IN (${awbs.map(() => '?').join(',')})`).bind(...awbs).all()).results.map((r) => [r.awb, r])) : {};
+  const q = await queued(env, awbs);
+  const night = N.nightKey(), tomorrow = N.nextDay();
   for (const o of list) {
-    const r = ours[o.awb] || {};
+    const r = ours[o.awb] || {}, qq = q[o.awb] || null;
     const name = r.order_name || o.order;
     if (r.order_status === 'cancelled') { out.skipped.push(`${name}: order cancelled`); continue; }
     if (r.ndr_choice === 'return' && r.ndr_by && r.ndr_by !== 'auto') { out.skipped.push(`${name}: customer chose return`); continue; }
-    const key = `spndr:${o.awb}:${o.attempts}`;
-    /* ShipPrime sometimes takes a re-open without recording it (the NDR stays "no action"): try again after 2 hours */
-    if (!dry && !(await claim(env, key, 2 * 3600))) { out.skipped.push(`${name}: re-opened for attempt ${o.attempts} in the last 2 h`); continue; }
-    if (dry) { out.reopened.push(`${name} (would re-open)`); continue; }
+    const cust = !!qq || (r.ndr_by === 'customer' && r.ndr_choice === 'reattempt');
+    if (!c.auto && !cust && !force) { out.skipped.push(`${name}: auto re-attempt off`); continue; }
+    const want = String(qq?.date || r.ndr_date || '');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(want) && want > tomorrow) { out.skipped.push(`${name}: customer wants ${want}`); continue; }
+    const key = `spndr:${o.awb}:${night}`;
+    if (!dry && !(await claim(env, key, 20 * 3600))) { out.skipped.push(`${name}: done tonight`); continue; }
+    if (dry) { out.reopened.push(`${name} (would re-open${qq ? ' with customer details' : ''})`); continue; }
     try {
-      await reattempt(env, o.sp_id);
-      out.reopened.push(`${name} ${o.courier} · ${o.reason}`);
-      await env.DB.prepare('UPDATE shipments SET ndr_choice=?, ndr_choice_at=?, ndr_by=?, ndr_attempt=?, updated_at=? WHERE awb=?').bind('reattempt', now(), 'auto', o.attempts, now(), o.awb).run().catch(() => {});
+      if (qq && (qq.a1 || qq.a2 || qq.ph)) {
+        const { orderDetail } = await import('./shopify.js');
+        const a = (r.order_id && (await orderDetail(env, r.order_id).catch(() => null))?.shippingAddress) || {};
+        await updateContact(env, o.sp_id, { name: a.name || r.first_name || '', phone: qq.ph || String(a.phone || r.phone || ''), address1: qq.a1 || a.address1 || '', address2: qq.a2 || a.address2 || '', city: a.city || '', state: a.province || '', pincode: a.zip || '' });
+      }
+      if (!o.action_taken) await reattempt(env, o.sp_id);
+      out.reopened.push(`${name} ${o.courier} · ${o.reason}${qq ? ' · customer details' : ''}`);
+      await env.DB.prepare('UPDATE shipments SET ndr_choice=?, ndr_choice_at=?, ndr_by=?, ndr_attempt=?, updated_at=? WHERE awb=?').bind('reattempt', now(), cust ? 'customer' : 'auto', o.attempts, now(), o.awb).run().catch(() => {});
+      if (qq) await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('spndr_q:' + o.awb).run().catch(() => {});
     } catch (e) {
       out.failed.push(`${name}: ${String(e.message).slice(0, 140)}`);
-      /* a refusal (e.g. the courier did not attempt) is final for this attempt; a token / network error tries again */
+      /* a refusal is final for tonight; a token / network error tries again on the next half-hour run */
       if (/token|did not answer|HTTP 5/i.test(e.message)) await release(env, key);
       if (/token/i.test(e.message)) break;
     }

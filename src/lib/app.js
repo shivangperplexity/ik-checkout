@@ -373,7 +373,8 @@ async function afterCod(env, req, row, order) {
   const ua = req.headers.get('User-Agent');
   const results = await Promise.allSettled([
     purchaseEvent(env, row, order.name, ip, ua),
-    fireTrigger(env, row.otp ? 'cod_placed' : 'cod_confirm', { to: row.buyer.phone, vars: { name: row.buyer.firstName, order: order.name, total: rupees(row.total), edd: row.edd || '4-7 days', address: [row.buyer.address1, row.buyer.address2, row.buyer.city, row.buyer.state, row.buyer.pincode].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + row.buyer.phone }, orderId: order.legacyResourceId, orderName: order.name }),
+    /* the order check with Confirm / Edit Address / Cancel (lib/wa-oc.js); the older message until Meta approves it */
+    import('./wa-oc.js').then((m) => m.fireOrderConfirm(env, row.otp ? 'cod_placed' : 'cod_confirm', { to: row.buyer.phone, vars: { name: row.buyer.firstName, order: order.name, total: rupees(row.total), edd: row.edd || '4-7 days', address: [row.buyer.address1, row.buyer.address2, row.buyer.city, row.buyer.state, row.buyer.pincode].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + row.buyer.phone }, orderId: order.legacyResourceId, orderName: order.name })),
     markSessionOrdered(env, row.sid, order.name),
   ]);
   results.forEach((r, i) => r.status === 'rejected' && console.error(['capi', 'whatsapp', 'session'][i], r.reason));
@@ -582,8 +583,8 @@ async function handleWa(req, env, ctx, pre) {
          Go4WhatsUp: whole-message match only, applied to the order we last asked that number about. */
       const others = [];
       for (const e of payload.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) {
-        const p = m.button?.payload || m.interactive?.button_reply?.id || '';
-        if (/^(CONFIRM|CANCEL|ADDR_OK|ADDR_EDIT|NDR_YES|NDR_NO):/.test(p)) continue;
+        const p = m.button?.payload || m.interactive?.button_reply?.id || m.interactive?.list_reply?.id || '';
+        if (/^(CONFIRM|CANCEL|ADDR_OK|ADDR_EDIT|NDR_YES|NDR_NO|OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED|DT_DATE):/.test(p)) continue;
         const text = m.button?.text || m.interactive?.button_reply?.title || m.text?.body || '';
         const from = String(m.from || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
         if (text && /^\d{10}$/.test(from)) others.push({ from, text: String(text).slice(0, 300), via: 'meta', phoneId: String(c.value?.metadata?.phone_number_id || '') });
@@ -594,6 +595,8 @@ async function handleWa(req, env, ctx, pre) {
       /* "Address is correct" / "Edit address" taps on the post-confirm address check. */
       const addr = await import('./wa-address.js');
       for (const rep of addr.parseAddrReplies(payload)) await addr.handleAddressReply(env, rep);
+      /* order check (Confirm / Cancel twice) and delivery-day buttons (lib/wa-oc.js) */
+      { const oc = await import('./wa-oc.js'); for (const rep of oc.parseOcReplies(payload)) await oc.handleOcReply(env, rep); }
       const { applyAction } = await import('./wa-g4w.js');
       for (const rep of replies) {
         const row = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(rep.orderId).first();

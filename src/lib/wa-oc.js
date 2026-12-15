@@ -1,0 +1,203 @@
+// src/lib/wa-oc.js — buttons of the order check and the delivery-day messages (15 Dec 2026, owner's wording).
+//
+// Order check (template ik_order_confirm_v1, trigger order_confirm), right after a COD order:
+//   ✅ Confirm My Order  -> OC_OK:<id>      order confirmed + address confirmed
+//   📍 Edit Address      -> ADDR_EDIT:<id>  the address page (lib/wa-address.js), only while not packed
+//   ❌ Cancel Order      -> OC_CANCEL:<id>  asks once more: Yes, cancel (OC_CANCEL_YES) / No, keep it (OC_KEEP)
+// Delivery day (delivery_tomorrow the day before the expected delivery, and every failed-delivery message):
+//   I'll receive it tomorrow  -> DT_OK:<id>       failed delivery: re-attempt; before delivery: a thank-you
+//   Reschedule for other date -> DT_RESCHED:<id>  a list of dates -> DT_DATE:<id>:<YYYY-MM-DD>
+// No links to this app's own address: everything happens in the chat.
+
+import { logMsg, sendText } from './whatsapp.js';
+
+const now = () => Math.floor(Date.now() / 1000);
+const IST = 19800;
+const day = (t) => new Date((t + IST) * 1000).toISOString().slice(0, 10);
+const addDays = (d, n) => new Date(Date.parse(d + 'T06:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const isSunday = (d) => new Date(d + 'T06:00:00Z').getUTCDay() === 0;
+const nice = (d) => new Date(d + 'T06:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+const due = (o) => (o.method === 'cod' && !o.converted_at ? Math.max(0, Math.round((Number(o.total_paise) - (Number(o.advance_paise) || 0)) / 100)) : 0);
+
+/** The dates offered for "Reschedule for other date": from the day after tomorrow, Sundays skipped, five of them. */
+export function dateChoices(t = now(), n = 5) {
+  const out = [];
+  let d = addDays(day(t), 2);
+  while (out.length < n) { if (!isSunday(d)) out.push(d); d = addDays(d, 1); }
+  return out;
+}
+
+/** OC_* / DT_* taps from a webhook payload (template quick replies, in-chat buttons and list rows). */
+export function parseOcReplies(payload) {
+  const out = [];
+  for (const e of payload?.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) {
+    const id = String(m.button?.payload || m.interactive?.button_reply?.id || m.interactive?.list_reply?.id || '');
+    let hit = /^(OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED):(\d{1,25})$/.exec(id);
+    if (hit) { out.push({ action: hit[1], orderId: hit[2], from: String(m.from || '') }); continue; }
+    hit = /^DT_DATE:(\d{1,25}):(\d{4}-\d{2}-\d{2})$/.exec(id);
+    if (hit) out.push({ action: 'DT_DATE', orderId: hit[1], date: hit[2], from: String(m.from || '') });
+  }
+  return out;
+}
+export const OC_PAYLOAD = /^(OC_OK|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED|DT_DATE):/;
+
+/* in-chat buttons / list (the customer just tapped, so the 24 h window is open); plain text if that fails */
+async function interactive(env, phone, interactive, fallback) {
+  if (env.WA_PHONE_ID && env.WA_TOKEN) {
+    try {
+      const res = await fetch(`https://graph.facebook.com/v21.0/${env.REPLY_ROUTE?.phoneId || env.WA_PHONE_ID}/messages`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.WA_TOKEN}` },
+        body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: '91' + phone, type: 'interactive', interactive }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.messages?.[0]?.id) return { ok: true, id: j.messages[0].id };
+    } catch { /* plain text below */ }
+  }
+  return sendText(env, '91' + phone, fallback);
+}
+const buttons = (text, list) => ({ type: 'button', body: { text }, action: { buttons: list.map(([id, title]) => ({ type: 'reply', reply: { id, title: title.slice(0, 20) } })) } });
+
+/** The order check, falling back to the older trigger (cod_placed / cod_confirm) until Meta approves it. */
+export async function fireOrderConfirm(env, fallbackKey, args) {
+  const { fireTrigger, metaTemplate } = await import('./whatsapp.js');
+  const { triggerConfig } = await import('./settings.js');
+  const cfg = triggerConfig(env, 'order_confirm');
+  let ready = false;
+  if (cfg.enabled) { try { ready = (await metaTemplate(env, cfg.name))?.status === 'APPROVED'; } catch { ready = false; } }
+  if (ready) {
+    const r = await fireTrigger(env, 'order_confirm', args);
+    if (r.ok || r.skipped === 'duplicate' || r.deferred || r.skipped === 'nophone') return r;
+  }
+  return fireTrigger(env, fallbackKey, args);
+}
+
+async function live(env, orderId) {
+  return env.DB.prepare(`SELECT s.order_id, s.order_name, s.awb, s.provider, s.stage, s.ndr_date, o.phone, o.first_name, o.method, o.total_paise, o.advance_paise, o.converted_at, o.status AS order_status
+    FROM shipments s JOIN orders o ON o.order_id=s.order_id WHERE s.order_id=? AND LENGTH(s.awb) > 0 AND COALESCE(s.status,'')<>'cancelled' ORDER BY s.created_at DESC LIMIT 1`).bind(String(orderId)).first();
+}
+
+/** One tap. Never throws. */
+export async function handleOcReply(env, rep) {
+  const o = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(String(rep.orderId)).first().catch(() => null);
+  if (!o || String(rep.from).replace(/\D/g, '') !== '91' + o.phone) return;
+  const to = '91' + o.phone, name = o.first_name ? ' ' + o.first_name : '';
+  const log = (status, extra = {}) => logMsg(env, { direction: 'in', phone: o.phone, trigger: 'reply', template: rep.action, status, orderName: o.order_name, ...extra }).catch(() => {});
+  try {
+    if (rep.action === 'OC_OK' || rep.action === 'OC_KEEP') {
+      const { applyAction } = await import('./wa-g4w.js');
+      const r = o.method === 'cod' ? await applyAction(env, o, 'CONFIRM') : 'not-cod';
+      if (r === 'already-cancelled') { await sendText(env, to, `Order ${o.order_name} is already cancelled. You can order again anytime at inkkulture.in`); return log(r); }
+      await env.DB.prepare('DELETE FROM wa_pending WHERE order_id=?').bind(String(o.order_id)).run().catch(() => {});
+      if (rep.action === 'OC_OK') {
+        await sendText(env, to, `Thank you${name}! Order ${o.order_name} is confirmed and we'll pack it for this address. We'll message you when it ships.`);
+        await log('confirmed');
+        const { offerAfterAddress } = await import('./wa-convert.js');
+        await offerAfterAddress(env, o.order_id).catch((e) => console.error('offer after confirm', e.message));
+      } else {
+        await sendText(env, to, `Great${name}, order ${o.order_name} stays and we'll pack it soon. If the address needs a change, tap Edit Address in the message above.`);
+        await log('kept');
+      }
+      return;
+    }
+    if (rep.action === 'OC_CANCEL') {
+      if (o.status === 'cancelled') { await sendText(env, to, `Order ${o.order_name} is already cancelled.`); return log('already-cancelled'); }
+      await interactive(env, o.phone, buttons(`Are you sure you want to cancel order ${o.order_name}?`, [[`OC_CANCEL_YES:${o.order_id}`, 'Yes, cancel it'], [`OC_KEEP:${o.order_id}`, 'No, keep my order']]),
+        `Are you sure you want to cancel order ${o.order_name}? Reply CANCEL to cancel it, or YES to keep it.`);
+      return log('asked-again');
+    }
+    if (rep.action === 'OC_CANCEL_YES') {
+      const { selfCancel } = await import('./cancel-self.js');
+      const r = await selfCancel(env, o, 'whatsapp');
+      return log(r.state || 'done');
+    }
+    /* delivery day */
+    const s = await live(env, o.order_id);
+    const pay = due(o);
+    if (rep.action === 'DT_RESCHED') {
+      const ds = dateChoices();
+      await interactive(env, o.phone, { type: 'list', body: { text: `Which day suits you for order ${o.order_name}?` }, action: { button: 'Pick a date', sections: [{ title: 'Delivery date', rows: ds.map((d) => ({ id: `DT_DATE:${o.order_id}:${d}`, title: nice(d) })) }] } },
+        `Which day suits you for order ${o.order_name}? Reply with a date, for example ${nice(ds[0])}.`);
+      return log('dates-sent');
+    }
+    const date = rep.action === 'DT_DATE' ? rep.date : '';
+    if (date && (date < addDays(day(now()), 1) || date > addDays(day(now()), 10))) { await sendText(env, to, 'That date is no longer available. Please pick another one.'); return log('date-expired'); }
+    if (!s) { await sendText(env, to, `Thanks${name}! Order ${o.order_name} is not with the courier right now. Reply here if you need help.`); return log('no-shipment'); }
+    if (s.stage === 'ndr') {
+      /* a failed delivery: book the re-attempt (ShipPrime: goes in with tonight's NDR action, lib/sp-ndr.js) */
+      try {
+        const P = await import('./ndr-pilot.js');
+        const ctx = await P.ndrContext(env, { orderId: o.order_id });
+        if (ctx && String(ctx.phone) === String(o.phone)) { await P.deliverAgain(env, ctx, { date, via: 'button' }); return log(date ? 'reattempt ' + date : 'reattempt'); }
+      } catch (e) { console.error('dt pilot', e.message); }
+      const { customerNdr } = await import('./wa-ndr.js');
+      const r = await customerNdr(env, { orderId: o.order_id, what: 'reattempt', date, via: 'button', force: true });
+      await sendText(env, to, r.status === 'no-shipment' ? `Order ${o.order_name} is not waiting with the courier any more. Reply here if you need help.`
+        : `Done${name}! We've asked the courier to deliver order ${o.order_name} ${date ? 'on ' + nice(date) : 'again'}.${pay ? ` Please keep ₹${pay} ready.` : ''} The delivery partner calls before coming.`);
+      return log(r.status);
+    }
+    if (rep.action === 'DT_OK') {
+      await sendText(env, to, `Thank you${name}! ${pay ? `Please keep ₹${pay} ready and` : 'Please'} answer the delivery partner's call tomorrow, even if it's an unknown number.`);
+      return log('will-receive');
+    }
+    /* a later day before the first attempt: kept for the courier. The courier may still come first; if that attempt
+       fails, the re-attempt is booked for this day (Shiprocket: as the deferred date; ShipPrime: re-opened the night before) */
+    await env.DB.prepare('UPDATE shipments SET ndr_date=?, updated_at=? WHERE order_id=? AND awb=?').bind(date, now(), String(o.order_id), s.awb).run();
+    if (s.provider === 'shipprime') { const S = await import('./sp-ndr.js'); await S.queueChoice(env, s.awb, { date }).catch(() => {}); }
+    await sendText(env, to, `Noted${name}! We've asked for order ${o.order_name} to be delivered on ${nice(date)}. If the courier still calls before that, you can receive it then too, or tell them to come on ${nice(date)}.`);
+    return log('date ' + date);
+  } catch (e) {
+    await log('failed', { error: String(e.message || e).slice(0, 300) });
+    await sendText(env, to, `We could not update order ${o.order_name} automatically. Our team will message you shortly.`).catch(() => {});
+  }
+}
+
+/* ---------- the day before the expected delivery ---------- */
+
+/** 'YYYY-MM-DD' (IST): `n` working days after the pickup day, Sundays skipped. */
+export function afterPickup(pickedAt, n) {
+  let d = day(Number(pickedAt));
+  let left = Math.max(1, Math.round(n));
+  while (left > 0) { d = addDays(d, 1); if (!isSunday(d)) left--; }
+  return d;
+}
+/* our own estimate when the courier gives none (same rule as the Shipments tab) */
+const roughDays = (pin) => (/^(400\d{3}|40110\d|421\d{3}|410[2]\d{2}|4007\d{2})$/.test(pin) ? 1 : /^4[0-4]\d{4}$/.test(pin) && !/^403/.test(pin) ? 2 : 4);
+
+/** Cash on Delivery parcels in transit whose expected delivery is tomorrow (or ran up to 2 days late): one message each. */
+export async function tomorrowSweep(env, { dry = false } = {}) {
+  const t = now(), m = new Date((t + IST) * 1000).getUTCHours();
+  if (!dry && (m < 10 || m >= 20)) return { skipped: 'outside 10 am - 8 pm' };
+  const { triggerConfig } = await import('./settings.js');
+  const cfg = triggerConfig(env, 'delivery_tomorrow');
+  if (!cfg.enabled) return { skipped: 'off' };
+  const { metaTemplate, fireTrigger } = await import('./whatsapp.js');
+  if (!dry && (await metaTemplate(env, cfg.name).catch(() => null))?.status !== 'APPROVED') return { skipped: 'template not approved yet' };
+  const { claim } = await import('./once.js');
+  if (!dry && !(await claim(env, 'dt:run:' + Math.floor(t / 1800), 1800))) return { skipped: 'ran this half hour' };
+  const rows = (await env.DB.prepare(`SELECT s.order_id, s.order_name, s.awb, s.provider, s.edd, s.picked_at, o.phone, o.first_name, o.pincode, o.method, o.total_paise, o.advance_paise, o.converted_at
+      FROM shipments s JOIN orders o ON o.order_id=s.order_id
+      WHERE s.stage='transit' AND s.picked_at > ? AND s.picked_at < ? AND COALESCE(s.status,'')<>'cancelled' AND o.status<>'cancelled' AND o.method='cod' AND o.converted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.order_name=s.order_name AND m.trigger='delivery_tomorrow' AND m.status IN ('sent','delivered','read','accepted'))
+      ORDER BY s.picked_at LIMIT 200`).bind(t - 12 * 86400, t - 12 * 3600).all()).results;
+  const tomorrow = addDays(day(t), 1), out = { checked: rows.length, sent: [], failed: [], due: 0 };
+  const from = String(env.SETTINGS?.shipping?.sp_pickup?.pincode || env.SETTINGS?.shipping?.origin_pin || '410206');
+  const cache = new Map();
+  const spDays = async (pin) => {
+    if (!/^\d{6}$/.test(pin)) return null;
+    if (!cache.has(pin)) { try { const { spEdd } = await import('./shipprime.js'); cache.set(pin, (await spEdd(env, from, pin))?.min ?? null); } catch { cache.set(pin, null); } }
+    return cache.get(pin);
+  };
+  for (const r of rows) {
+    if (out.sent.length + out.failed.length >= 15) break;
+    let edd = /^\d{4}-\d{2}-\d{2}/.test(String(r.edd || '')) ? String(r.edd).slice(0, 10) : '';
+    if (!edd) { const pin = String(r.pincode || ''); const n = r.provider === 'shipprime' ? await spDays(pin) : null; edd = afterPickup(r.picked_at, n ?? roughDays(pin)); }
+    if (!(edd === tomorrow || (edd < tomorrow && edd >= addDays(tomorrow, -2)))) continue;
+    out.due++;
+    const amount = due(r);
+    if (!amount) continue;
+    if (dry) { out.sent.push(`${r.order_name} (expected ${edd})`); continue; }
+    const res = await fireTrigger(env, 'delivery_tomorrow', { to: r.phone, vars: { name: r.first_name || 'there', amount: String(amount) }, orderId: String(r.order_id), orderName: r.order_name });
+    (res.ok ? out.sent : out.failed).push(`${r.order_name}${res.ok ? '' : ': ' + String(res.error || res.skipped || '').slice(0, 100)}`);
+  }
+  return out;
+}

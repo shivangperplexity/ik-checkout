@@ -176,10 +176,12 @@ export async function autoNdr(env, { dry = false } = {}) {
   try { list = await ndrList(env); } catch (e) { return { error: String(e.message || e) }; }
   if (!list.length) return dry ? { open: 0 } : { open: 0, unlisted: await pushUnlisted(env, cfg, new Set()), pilot: await sweep(env, cfg) };
   const awbs = list.map((x) => x.awb);
-  const ships = Object.fromEntries((await env.DB.prepare(`SELECT s.awb, s.order_id, s.order_name, s.ndr_choice, s.ndr_choice_at, s.ndr_by, s.stage,
+  const ships = Object.fromEntries((await env.DB.prepare(`SELECT s.awb, s.order_id, s.order_name, s.ndr_choice, s.ndr_choice_at, s.ndr_by, s.stage, s.ndr_date,
       s.ndr_asked_at, o.method, o.phone, o.first_name, o.advance_paise, o.converted_at, o.status AS order_status
       FROM shipments s JOIN orders o ON o.order_id = s.order_id WHERE s.awb IN (${awbs.map(() => '?').join(',')})`).bind(...awbs).all()).results.map((r) => [String(r.awb), r]));
   const out = { open: list.length, mine: 0, reattempt: 0, return: 0, manual: 0, waiting: 0, failed: 0, actions: [] };
+  const { inNight, nightAt } = await import('./ndr-night.js');
+  const night = inNight(env);
   const t = now();
   for (const nd of list) {
     const s = ships[nd.awb];
@@ -203,7 +205,7 @@ export async function autoNdr(env, { dry = false } = {}) {
     /* a re-attempt we (or the customer / team) asked for that Shiprocket never applied: the parcel is still in its NDR
        list 3 h later. Until Oct 2026 every re-attempt sent without a date was rejected this way while it looked done. */
     const askedAt = st.action === 'reattempt' ? Number(st.action_at) : !st.action && s.ndr_choice === 'reattempt' && Number(s.ndr_choice_at) >= Number(st.first_seen) - 3600 ? Number(s.ndr_choice_at) : 0;
-    if (askedAt && askedAt < t - 3 * 3600 && Number(st.tries || 0) < NDR_MAX_TRIES && !ndrBackoff({ ...st, action: null }, t) && !FINAL_NDR_ERROR.test(st.error || '') && (Number(nd.attempts) || 1) < MIN_ATTEMPTS) {
+    if (askedAt && (dry || night) && askedAt < t - 3 * 3600 && Number(st.tries || 0) < NDR_MAX_TRIES && !ndrBackoff({ ...st, action: null }, t) && !FINAL_NDR_ERROR.test(st.error || '') && (Number(nd.attempts) || 1) < MIN_ATTEMPTS) {
       if (dry) { out.actions.push({ order: s.order_name, act: 'reattempt', why: 'earlier re-attempt was not applied by Shiprocket' }); continue; }
       const want = s.ndr_date && String(s.ndr_date) > new Date(Date.now() + 19800000).toISOString().slice(0, 10) ? String(s.ndr_date) : '';
       try {
@@ -222,6 +224,8 @@ export async function autoNdr(env, { dry = false } = {}) {
     const p = planNdr(cfg, nd, st, s, paid, t);
     if (p.act === 'wait') { out.waiting++; continue; }
     if ((p.act === 'reattempt' || p.act === 'return') && ndrBackoff(st, t)) { out.waiting++; continue; }
+    /* 15 Dec 2026 (owner): no instant automatic action; rule actions wait for the nightly window (lib/ndr-night.js) */
+    if ((p.act === 'reattempt' || p.act === 'return') && !dry && !night) { out.waiting++; out.night = 'waiting for ' + nightAt(env); continue; }
     if (p.act === 'none') continue;
     if (p.act === 'manual') {
       if (!st.action && !dry) await env.DB.prepare("UPDATE ndr_auto SET action='manual', action_at=?, note=? WHERE awb=? AND k=?").bind(t, p.why, nd.awb, k).run();
@@ -230,7 +234,9 @@ export async function autoNdr(env, { dry = false } = {}) {
     }
     out.actions.push({ order: s.order_name, act: p.act, why: p.why });
     if (dry) continue;
-    const date = p.act === 'reattempt' && p.category === 'future' ? nextWorkingDay(Date.now(), 1) : '';
+    /* a day the customer picked on WhatsApp (Reschedule for other date, lib/wa-oc.js) is kept */
+    const picked = s.ndr_date && String(s.ndr_date).slice(0, 10) > new Date(Date.now() + 19800000).toISOString().slice(0, 10) ? String(s.ndr_date).slice(0, 10) : '';
+    const date = p.act === 'reattempt' ? (picked || (p.category === 'future' ? nextWorkingDay(Date.now(), 1) : '')) : '';
     try {
       const r = await ndrAction(env, { awb: nd.awb, action: p.act === 'return' ? 'return' : 're-attempt', deferred_date: date,
         comments: p.act === 'return' ? `Auto: ${p.why}` : REATTEMPT_NOTE(nd.attempts) });

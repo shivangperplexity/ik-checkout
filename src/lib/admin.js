@@ -1305,7 +1305,7 @@ const ACTIONS = {
         cod_prefer: codPrefer(s.shipping), cod_prefer_extra: s.shipping.cod_prefer_extra ?? 25,
         sr_pickup: s.shipping.sr_pickup || '', sr_fallback_email: s.shipping.sr_fallback_email || '', pack: packUi(s.shipping.pack),
         shipprime_token: mask(s.shipping.shipprime_token), shipprime_ok: !!s.shipping.shipprime_token, shadowfax_token: mask(s.shipping.shadowfax_token), shadowfax_ok: !!s.shipping.shadowfax_token, shadowfax_env: s.shipping.shadowfax_env || 'live',
-        sp_dash_token: mask(s.shipping.sp_dash_token), sp_dash_ok: !!s.shipping.sp_dash_token, sp_ndr_auto: s.shipping.sp_ndr_auto !== false, shipprime_prefer: spPrefer(s.shipping),
+        sp_dash_token: mask(s.shipping.sp_dash_token), sp_dash_ok: !!s.shipping.sp_dash_token, sp_ndr_auto: s.shipping.sp_ndr_auto !== false, ndr_night_at: s.shipping.ndr_night_at || '23:00', shipprime_prefer: spPrefer(s.shipping),
         ship_default: s.shipping.ship_default === 'shipprime' ? 'shipprime' : 'shiprocket', sp_pickup: s.shipping.sp_pickup || null,
         sp_webhook_url: spWebhookUrl(env), sp_webhook_secret: await spWebhookSecret(env), sp_couriers: SP_COURIERS },
     };
@@ -1473,6 +1473,7 @@ const ACTIONS = {
       sh.sp_dash_token = tok;
     }
     if (b.sp_ndr_auto !== undefined) sh.sp_ndr_auto = !!b.sp_ndr_auto;
+    if (b.ndr_night_at !== undefined && /^(1[89]|2[0-3]):[0-5]\d$/.test(String(b.ndr_night_at))) sh.ndr_night_at = String(b.ndr_night_at);
     if (b.auto_book !== undefined) sh.auto_book = { ...(sh.auto_book || {}), on: !!b.auto_book };
     if (b.sr_remit_path !== undefined) sh.sr_remit_path = /^v1\/[\w/.-]+$/.test(String(b.sr_remit_path)) ? String(b.sr_remit_path) : '';
     if (b.shipprime_prefer !== undefined) sh.shipprime_prefer = String(b.shipprime_prefer).toUpperCase().split(/[|,\s]+/).filter((c) => SP_COURIERS.includes(c)).join('|');
@@ -1965,11 +1966,11 @@ const ACTIONS = {
         const recent = now() - 4 * 86400, at = (v) => { const t = Date.parse(String(v || '')); return Number.isNaN(t) ? 0 : Math.floor(t / 1000); };
         for (const o of await S.ndrOrders(f, { days: 30 })) {
           if (!o.awb || !(S.isOpenNdr(o) || (o.action_taken && at(o.updated) > recent))) continue;
-          list.push({ awb: o.awb, order: o.order, reason: o.reason, attempts: o.attempts || null, date: o.updated, provider: 'shipprime', courier: o.courier, sp_done: !!o.action_taken });
+          list.push({ awb: o.awb, order: o.order, reason: o.reason, attempts: o.attempts || null, tries: o.tries, date: o.updated, provider: 'shipprime', courier: o.courier, sp_done: !!o.action_taken });
         }
       }
     } catch (e) { console.error('ndr_list sp', e.message); }
-    const mine = Object.fromEntries((await env.DB.prepare("SELECT awb, order_name, ndr_choice, ndr_choice_at, ndr_date, ndr_by, ndr_attempt, ndr_asked_at FROM shipments WHERE awb IS NOT NULL AND LENGTH(awb) > 0").all()).results.map((r) => [r.awb, r]));
+    const mine = Object.fromEntries((await env.DB.prepare("SELECT awb, order_name, ndr_choice, ndr_choice_at, ndr_date, ndr_by, ndr_attempt, ndr_asked_at, attempts AS scan_attempts FROM shipments WHERE awb IS NOT NULL AND LENGTH(awb) > 0").all()).results.map((r) => [r.awb, r]));
     /* Shiprocket keeps a parcel in its NDR list until the courier's next attempt, even after a re-attempt was asked for.
        Count it as handled when a choice was made after this failed attempt (same attempt number, or made after it was raised). */
     const handled = (x, m) => {
@@ -1992,7 +1993,7 @@ const ACTIONS = {
       /* ShipPrime parcels follow the ShipPrime auto re-open (lib/sp-ndr.js), not the Shiprocket NDR rules */
       const plan = m && !sp ? planNdr(cfg, x, st || {}, m, !!pay[x.awb]) : null;
       const cat = classifyNdr(x.reason);
-      return { ...x, order_name: m?.order_name || String(x.order || ''), done: sp ? x.sp_done : handled(x, m), failed_at: x.date || '',
+      return { ...x, delivery_attempts: Math.max(num(x.tries) || num(x.attempts) || 0, num(m?.scan_attempts) || 0) || null, order_name: m?.order_name || String(x.order || ''), done: sp ? x.sp_done : handled(x, m), failed_at: x.date || '',
         last_reattempt_at: m?.ndr_choice === 'reattempt' ? num(m.ndr_choice_at) || null : null, choice: m?.ndr_choice || '', choice_at: num(m?.ndr_choice_at) || null, choice_date: m?.ndr_date || '', choice_by: m?.ndr_by || '',
         category: cat, category_label: CATEGORIES[cat].label, paid: !!pay[x.awb],
         plan: plan ? { act: plan.act, why: plan.why, due: plan.due || null, then: plan.then || '' } : null, asked_at: num(m?.ndr_asked_at) || null, auto_action: st?.action || '', auto_error: st?.error || '' }; }) };
@@ -2605,7 +2606,9 @@ const ACTIONS = {
     const { templateDetails } = await import('./wa-migrate.js');
     const have = new Map((await templateDetails(env, env.WA_WABA_ID, N.ALL.map((t) => t.name)).catch(() => [])).map((t) => [t.name, t.status]));
     const todo = N.ALL.filter((t) => !have.has(t.name) || (b.force && have.get(t.name) === 'REJECTED'));
-    const created = todo.length ? (await ACTIONS.wa_create_templates(env, { templates: todo })).created : [];
+    /* wa_create_templates takes 4 at a time */
+    const created = [];
+    for (let i = 0; i < todo.length; i += 4) created.push(...(await ACTIONS.wa_create_templates(env, { templates: todo.slice(i, i + 4) })).created);
     const { clearMetaCache } = await import('./whatsapp.js'); clearMetaCache();
     return { ok: true, created, status: Object.fromEntries(N.ALL.map((t) => [t.name, created.find((c) => c.name === t.name)?.status || have.get(t.name) || 'NOT SUBMITTED'])) };
   },
@@ -2705,11 +2708,9 @@ const ACTIONS = {
     const { pilotTemplates, PILOT_TEMPLATE_NAMES } = await import('./ndr-pilot.js');
     const { withSettings } = await import('./settings.js');
     const { metaTemplate, clearMetaCache } = await import('./whatsapp.js');
-    const base = String(env.WORKER_URL || '').replace(/\/$/, '');
-    if (!/^https:\/\//.test(base)) throw new Error('WORKER_URL (this app\'s https address) is not set, so the template button has nowhere to point');
     const e2 = await withSettings(await withSettingsFresh(env));
     const want = [];
-    for (const t of pilotTemplates(base)) { const have = await metaTemplate(e2, t.name).catch(() => null); if (!have || have.status === 'REJECTED' || b?.force) want.push(t); }
+    for (const t of pilotTemplates()) { const have = await metaTemplate(e2, t.name).catch(() => null); if (!have || have.status === 'REJECTED' || b?.force) want.push(t); }
     if (!want.length) return { ok: true, created: PILOT_TEMPLATE_NAMES.map((n) => ({ name: n, status: 'EXISTS' })) };
     const r = await ACTIONS.wa_create_templates(env, { templates: want });
     clearMetaCache();
@@ -2751,7 +2752,7 @@ const ACTIONS = {
       customer: r.ndr_by && r.ndr_by !== 'auto' && r.ndr_by !== 'team' ? r.ndr_choice : '',
     }));
     let sp_dash = null;
-    try { const S = await import('./sp-ndr.js'); if (S.dashCfg(f).token) { const rows = await S.ndrOrders(f, { days: 30 }); sp_dash = { open: rows.filter(S.isOpenNdr).map((o) => `${o.order} ${o.courier} · ${o.reason} · attempts ${o.attempts}`), run: await S.autoReattempt(f, { force: true }) }; } } catch (e) { sp_dash = { error: e.message }; }
+    try { const S = await import('./sp-ndr.js'); if (S.dashCfg(f).token) { const rows = await S.ndrOrders(f, { days: 30 }); sp_dash = { open: rows.filter(S.isOpenNdr).map((o) => `${o.order} ${o.courier} · ${o.reason} · attempts ${o.attempts}`), run: await S.autoReattempt(f) }; } } catch (e) { sp_dash = { error: e.message }; }
     return { ok: true, at: now(), sr_open: list.length, sr_escalate, sr_failed, sp, sp_dash };
   },
   async track_link(env, b) { const C = await import('./self-cancel.js'); return { ok: true, url: await C.trackLink(env, String(b.id || '')) }; },
@@ -2857,6 +2858,21 @@ const ACTIONS = {
     return { ok: true, ...(await E.pinWarm(await withSettings(await withSettingsFresh(env)), { budgetMs: Math.min(40000, Number(b?.ms) || 20000) })) }; },
   async ndr_lag(env, b) { const L = await import('./ndr-lag.js'); return { ok: true, ...(await L.ndrLag(await withSettingsFresh(env), { days: Math.min(90, Number(b?.days) || 30), max: Math.min(200, Number(b?.max) || 150), awb: String(b?.awb || ''), provider: String(b?.provider || '') })) }; },
   async sp_ndr_rto_list(env) { const S = await import('./sp-ndr.js'); return { ok: true, rows: await S.ndrOrders(await withSettingsFresh(env), { type: 'RTO', days: 60 }) }; },
+  /** Delivery Tomorrow: which parcels would get it now (no messages sent). */
+  async dt_preview(env) { const { tomorrowSweep } = await import('./wa-oc.js'); return { ok: true, ...(await tomorrowSweep(await withSettingsFresh(env), { dry: true })) }; },
+  /** A test of the order check or Delivery Tomorrow for one order, sent to `to` (the owner's own number). */
+  async oc_test(env, b) {
+    const to = String(b.to || '').replace(/\D/g, '').slice(-10);
+    if (!/^\d{10}$/.test(to)) throw new Error('to: a 10-digit number');
+    const o = await env.DB.prepare('SELECT * FROM orders WHERE order_id=? OR order_name=?').bind(String(b.order || ''), String(b.order || '')).first();
+    if (!o) throw new Error('order not found');
+    const { fireTrigger } = await import('./whatsapp.js');
+    const pay = String(Math.max(0, Math.round((Number(o.total_paise) - (Number(o.advance_paise) || 0)) / 100)));
+    const f = await withSettingsFresh(env);
+    const key = b.which === 'delivery_tomorrow' ? 'delivery_tomorrow' : 'order_confirm';
+    const vars = key === 'delivery_tomorrow' ? { name: o.first_name || 'there', amount: pay } : { name: o.first_name || 'there', order: o.order_name, total: pay, address: [o.city, o.pincode].filter(Boolean).join(', ') + ' (test)' };
+    return { ok: true, key, vars, result: await fireTrigger(f, key, { to, vars, orderId: String(o.order_id), orderName: o.order_name + ' (test)', force: true }) };
+  },
   async sp_ndr_run(env, b) { const S = await import('./sp-ndr.js'); return { ok: true, ...(await S.autoReattempt(await withSettingsFresh(env), { force: true, dry: !!b.dry })) }; },
   /** One ShipPrime NDR by AWB: action 'reattempt' | 'rto' | 'contact' (phone / address for the next attempt). */
   async sp_ndr_do(env, b) {
@@ -3506,9 +3522,11 @@ export async function runAutomations(env) {
     if (r.reopened?.length || r.failed?.length) out.spNdr = r;
     if (r.skipped !== 'ran this half hour') {
       await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('sp_ndr_last', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: now(), ...r })).run().catch(() => {});
-      if (r.error || (r.skipped && !/outside/.test(r.skipped))) console.error('sp ndr cron', JSON.stringify(r));
+      if (r.error || (r.skipped && !/outside|waiting for/.test(r.skipped))) console.error('sp ndr cron', JSON.stringify(r));
     }
   } catch (e) { console.error('sp ndr', e); }
+  /* the day before the expected delivery: "Delivery Tomorrow" with the tattoo's picture (COD, lib/wa-oc.js) */
+  try { const { tomorrowSweep } = await import('./wa-oc.js'); const r = await tomorrowSweep(env); if (r.sent?.length || r.failed?.length) out.deliveryTomorrow = r; } catch (e) { console.error('delivery tomorrow', e.message); }
   /* ads autopilot (lib/ads-auto.js): night pause 23-06 IST, daily +₹50/100 on the best ad set, one strong reel → ad per day */
   try { const A = await import('./ads-auto.js'); const f = await withSettingsFresh(env); const r = { night: await A.nightTick(f), scale: await A.scaleTick(f), reel: await A.reelTick(f) }; r.losers = await A.loserTick(await withSettingsFresh(env)); r.rebalance = await A.rebalanceTick(await withSettingsFresh(env)); if (Object.values(r).some((x) => !x.skipped && !x.idle)) out.adsAuto = r; } catch (e) { console.error('ads auto', e.message); }
   /* once a day: refresh the Meta seed (delivered + prepaid) and exclusion (RTO + cancelled) customer lists */

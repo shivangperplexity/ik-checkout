@@ -79,7 +79,7 @@ const rs = (p) => String(Math.round(p / 100));
 async function notifyOnce(env, o, { partial, paidNow }) {
   if (Date.parse(o.createdAt) < Date.now() - 3 * 3600000) return;
   if ((o.tags || []).some((t) => String(t).startsWith('reopened-from'))) return; /* re-created orders: the customer already got their messages */
-  const sent = await env.DB.prepare("SELECT 1 FROM messages WHERE order_name=? AND direction='out' AND trigger IN ('cod_placed','cod_confirm','prepaid_paid','partial_paid') LIMIT 1").bind(o.name).first().catch(() => null);
+  const sent = await env.DB.prepare("SELECT 1 FROM messages WHERE order_name=? AND direction='out' AND trigger IN ('cod_placed','cod_confirm','order_confirm','prepaid_paid','partial_paid') LIMIT 1").bind(o.name).first().catch(() => null);
   if (sent) return;
   const a = o.shippingAddress || {};
   const phone = cleanPhone(String(a.phone || o.phone || '')) || '';
@@ -90,7 +90,8 @@ async function notifyOnce(env, o, { partial, paidNow }) {
   const fin = String(o.displayFinancialStatus || '').toUpperCase();
   if (partial) return fireTrigger(env, 'partial_paid', { ...ids, vars: { ...base, total: rs(paidNow), balance: rs(Math.max(0, total - paidNow)) } });
   if (fin === 'PAID' && methodOf(o) === 'prepaid') return fireTrigger(env, 'prepaid_paid', { ...ids, vars: { ...base, total: rs(total), edd: '4-7 days' } });
-  return fireTrigger(env, 'cod_placed', { ...ids, vars: { ...base, total: rs(total), edd: '4-7 days', address: [a.address1, a.address2, a.city, a.province, a.zip].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + phone } });
+  const { fireOrderConfirm } = await import('./wa-oc.js');
+  return fireOrderConfirm(env, 'cod_placed', { ...ids, vars: { ...base, total: rs(total), edd: '4-7 days', address: [a.address1, a.address2, a.city, a.province, a.zip].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + phone } });
 }
 
 /**
