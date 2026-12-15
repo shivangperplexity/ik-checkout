@@ -80,7 +80,8 @@ async function live(env, orderId) {
 /** One tap. Never throws. */
 export async function handleOcReply(env, rep) {
   const o = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(String(rep.orderId)).first().catch(() => null);
-  if (!o || String(rep.from).replace(/\D/g, '') !== '91' + o.phone) return;
+  if (!o) return;
+  if (String(rep.from).replace(/\D/g, '') !== '91' + o.phone) return testTap(env, o, rep);
   const to = '91' + o.phone, name = o.first_name ? ' ' + o.first_name : '';
   const log = (status, extra = {}) => logMsg(env, { direction: 'in', phone: o.phone, trigger: 'reply', template: rep.action, status, orderName: o.order_name, ...extra }).catch(() => {});
   try {
@@ -150,6 +151,27 @@ export async function handleOcReply(env, rep) {
     await log('failed', { error: String(e.message || e).slice(0, 300) });
     await sendText(env, to, `We could not update order ${o.order_name} automatically. Our team will message you shortly.`).catch(() => {});
   }
+}
+
+/* A test send (admin oc_test) goes to the owner on a customer's order: the owner's taps get the replies the customer
+   would get, and nothing on the order changes. Only for the number and order of the last test, for 2 hours. */
+async function testTap(env, o, rep) {
+  const t = await env.DB.prepare("SELECT v FROM settings WHERE k='oc_test_owner'").first().catch(() => null);
+  let x; try { x = JSON.parse(String(t?.v || '{}')); } catch { return; }
+  const from = String(rep.from).replace(/\D/g, '');
+  if (!x.phone || from !== '91' + x.phone || String(x.order) !== String(o.order_id) || now() - Number(x.at) > 7200) return;
+  const to = from, tag = '(Test, order not changed) ';
+  if (rep.action === 'OC_CANCEL') return interactive(env, x.phone, buttons(`Are you sure you want to cancel order ${o.order_name}?`, [[`OC_CANCEL_YES:${o.order_id}`, 'Yes, cancel it'], [`OC_KEEP:${o.order_id}`, 'No, keep my order']]), 'Are you sure?');
+  if (rep.action === 'DT_RESCHED') { const ds = dateChoices(); return interactive(env, x.phone, { type: 'list', body: { text: `Which day suits you for order ${o.order_name}?` }, action: { button: 'Pick a date', sections: [{ title: 'Delivery date', rows: ds.map((d) => ({ id: `DT_DATE:${o.order_id}:${d}`, title: nice(d) })) }] } }, 'Pick a date'); }
+  const pay = due(o), name = o.first_name ? ' ' + o.first_name : '';
+  const text = {
+    OC_OK: `Thank you${name}! Order ${o.order_name} is confirmed and we'll pack it for this address. We'll message you when it ships.`,
+    OC_KEEP: `Great${name}, order ${o.order_name} stays and we'll pack it soon. If the address needs a change, tap Edit Address in the message above.`,
+    OC_CANCEL_YES: `✅ Order ${o.order_name} has been cancelled as you asked. You won't be charged anything.`,
+    DT_OK: `Thank you${name}! ${pay ? `Please keep ₹${pay} ready and` : 'Please'} answer the delivery partner's call tomorrow, even if it's an unknown number.`,
+    DT_DATE: `Noted${name}! We've asked for order ${o.order_name} to be delivered on ${rep.date ? nice(rep.date) : ''}.`,
+  }[rep.action];
+  if (text) await sendText(env, to, tag + text);
 }
 
 /* ---------- the day before the expected delivery ---------- */

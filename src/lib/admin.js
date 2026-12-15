@@ -2871,6 +2871,7 @@ const ACTIONS = {
     const f = await withSettingsFresh(env);
     const key = b.which === 'delivery_tomorrow' ? 'delivery_tomorrow' : 'order_confirm';
     const vars = key === 'delivery_tomorrow' ? { name: o.first_name || 'there', amount: pay } : { name: o.first_name || 'there', order: o.order_name, total: pay, address: [o.city, o.pincode].filter(Boolean).join(', ') + ' (test)' };
+    await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('oc_test_owner', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ phone: to, order: String(o.order_id), at: now() })).run();
     return { ok: true, key, vars, result: await fireTrigger(f, key, { to, vars, orderId: String(o.order_id), orderName: o.order_name + ' (test)', force: true }) };
   },
   async sp_ndr_run(env, b) { const S = await import('./sp-ndr.js'); return { ok: true, ...(await S.autoReattempt(await withSettingsFresh(env), { force: true, dry: !!b.dry })) }; },
