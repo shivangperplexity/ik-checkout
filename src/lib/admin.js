@@ -179,6 +179,25 @@ async function dailyAdSpend(env, orders) {
   SPEND_C = { at: Date.now(), key, map };
   return map;
 }
+/* Shiprocket's serviceability per courier network (Delhivery, Xpressbees ...) for one order: the "delivers here" hint
+   ShipPrime's plan uses (ShipPrime itself confirms a PIN only when it books). null when Shiprocket has no answer. */
+async function spHintFrom(plan) {
+  if (!plan || !((plan.options || []).length || (plan.excluded || []).length)) return null;
+  const { familyOf } = await import('./courier-report.js');
+  const hint = {};
+  for (const o of [...(plan.options || []), ...(plan.excluded || [])]) {
+    const f = familyOf(o.courier); if (!f) continue;
+    const d = o.eddDate || eddDate(o.edd);
+    const iso = d ? new Date(d.getTime() + 19800000).toISOString().slice(0, 10) : '';
+    const h = (hint[f] = hint[f] || { ok: true, date: '' });
+    if (iso && (!h.date || iso < h.date)) h.date = iso;
+  }
+  return hint;
+}
+async function spHintFor(fresh, order, row) {
+  if (!srConnected(fresh)) return null;
+  try { return await spHintFrom(await planShipment(fresh, order, row, { pickOption })); } catch (e) { return null; }
+}
 async function bookedMap(env) {
   const rows = (await env.DB.prepare("SELECT order_id, awb, courier, fulfil_error, cancel_state, charge_paise, stage, provider FROM shipments WHERE awb IS NOT NULL AND awb<>'' AND COALESCE(status,'')<>'cancelled'").all()).results;
   return Object.fromEntries(rows.map((r) => [String(r.order_id), r]));
@@ -1519,18 +1538,7 @@ const ACTIONS = {
     let spOut = { connected: spOn };
     if (spOn) {
       try {
-        let hint = null;
-        if (plan.options.length || plan.excluded.length) {
-          const { familyOf } = await import('./courier-report.js');
-          hint = {};
-          for (const o of [...plan.options, ...plan.excluded]) {
-            const f = familyOf(o.courier); if (!f) continue;
-            const d = o.eddDate || eddDate(o.edd);
-            const iso = d ? new Date(d.getTime() + 19800000).toISOString().slice(0, 10) : '';
-            const h = (hint[f] = hint[f] || { ok: true, date: '' });
-            if (iso && (!h.date || iso < h.date)) h.date = iso;
-          }
-        }
+        const hint = await spHintFrom(plan);
         const p = await spPlan(fresh, order, row, { hint });
         const day = (iso) => (iso ? dayOut(new Date(iso + 'T06:00:00Z')) : '');
         spOut = { connected: true, pick: p.pick ? p.pick.code : '', note: p.alloc_note || '', error: p.error || '', pickup: `${p.pickup.city} ${p.pickup.pincode}`, weight_g: p.pack.weight_g, prefer: spPrefer(fresh.SETTINGS.shipping),
@@ -1579,8 +1587,8 @@ const ACTIONS = {
           await env.DB.prepare("DELETE FROM shipments WHERE order_id=? AND COALESCE(awb,'')=''").bind(String(row.order_id)).run();
         }
         if (!spConnected(fresh)) throw e;
-        routeNote = `Shiprocket Xpressbees DS failed (${String(e.message || e).slice(0, 140)}), booked ShipPrime ${nc.fallback}`;
-        const x = await spBook(fresh, order, row, { tpl: nc.fallback }); r = { ...x, shipment: publicRec(x.rec), note: [routeNote, x.note].filter(Boolean).join('; ') };
+        routeNote = `Shiprocket Xpressbees DS failed (${String(e.message || e).slice(0, 140)}), booked ShipPrime ${nc.fallback || 'by priority'}`;
+        const x = await spBook(fresh, order, row, { tpl: nc.fallback, hint: nc.fallback ? null : await spHintFor(fresh, order, row) }); r = { ...x, shipment: publicRec(x.rec), note: [routeNote, x.note].filter(Boolean).join('; ') };
       }
     }
     /* 12 Dec 2026 (owner): an order worth more than shipping.bd_above (default Rs 600, 0 = off) goes Blue Dart first, via
@@ -1629,7 +1637,7 @@ const ACTIONS = {
     }
     if (r) { /* booked above */ }
     else if (provider === 'shadowfax') { const { sfxBook } = await import('./shadowfax.js'); const x = await sfxBook(fresh, order, row); r = { ...x, shipment: publicRec(x.rec) }; }
-    else if (provider === 'shipprime') { const x = await spBook(fresh, order, row, { tpl: String(b.tpl || '') }); r = { ...x, shipment: publicRec(x.rec), note: [routeNote, x.note].filter(Boolean).join('; ') }; }
+    else if (provider === 'shipprime') { const x = await spBook(fresh, order, row, { tpl: String(b.tpl || ''), hint: await spHintFor(fresh, order, row) }); r = { ...x, shipment: publicRec(x.rec), note: [routeNote, x.note].filter(Boolean).join('; ') }; }
     else r = await bookShipment(fresh, order, row, { pickOption, allowNever: !!b.allow_never, courierId: String(b.courier_id || '') });
     /* the AWB exists with the carrier either way; Shopify is fulfilled now, or the reason is kept and the cron retries */
     const fulfil = r.already && row.shipped_at ? '' : await fulfilBooked(env, b.id);

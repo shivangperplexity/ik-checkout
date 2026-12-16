@@ -121,12 +121,25 @@ export function spPick(rates, prefer = SP_DEFAULT_PREFER) {
   const sorted = [...list].sort((a, b) => (Number(b.ok === true) - Number(a.ok === true)) || (rank(a) - rank(b)) || (bd(a) - bd(b)) || ((a.charge ?? 9e9) - (b.charge ?? 9e9)));
   return sorted[0];
 }
-/* Courier priority (owner, 13 Nov 2026): Delhivery Air first, then Blue Dart or Ekart (cheaper of the two), then
-   Xpressbees. Overrides smart allocation, the Shadowfax test and the Blue Dart COD route. Groups split by "|", couriers
-   in one group by ","; Settings shipping.sp_priority ('' or 'off' = old logic). */
-export const SP_PRIORITY = 'DELHIVERY_AIR|BLUEDART,EKART|XPRESSBEES';
+/* Courier priority (owner, 17 Dec 2026): Delhivery Premium first, then Xpressbees. No Delhivery Air, no Blue Dart, no other
+   fallback (was: Delhivery Air | Blue Dart, Ekart | Xpressbees, 13 Nov). Overrides smart allocation, the Shadowfax test and
+   the Blue Dart COD route. Groups split by "|", couriers in one group by ","; Settings shipping.sp_priority ('' or 'off' =
+   old logic). */
+export const SP_PRIORITY = 'DELHIVERY_PREMIUM|XPRESSBEES';
 export const spPriority = (s = {}) => { const v = s.sp_priority ?? SP_PRIORITY; return !v || v === 'off' ? [] : String(v).split('|').map((g) => g.split(/[,\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean)).filter((g) => g.length); };
 const usable = (r) => r && r.code && r.ok !== false && r.serviceable !== false && Number(r.charge) > 0;
+/* Strict (owner, 17 Dec 2026): ship only with a priority courier that shows "delivers here" (ok === true: ShipPrime said
+   serviceable, or Shiprocket serves the same network there). None of them (only Blue Dart, or nothing) = not shipped.
+   Off with Settings shipping.sp_strict = false. */
+export const spStrict = (s = {}) => s.sp_strict !== false && spPriority(s).length > 0;
+const delivers = (rates) => (rates || []).filter((r) => r.ok === true);
+/** Pure: why a strict plan has no courier, for the "skipped" message. */
+export function spSkipWhy(rates) {
+  const ok = delivers(rates).filter((r) => r.code && Number(r.charge) > 0);
+  if (!ok.length) return 'no courier shows "delivers here" for this PIN';
+  if (ok.every((r) => /^BLUEDART/i.test(r.code))) return 'only Blue Dart delivers here';
+  return 'Delhivery Premium / Xpressbees do not deliver here (only ' + [...new Set(ok.map((r) => courierLabel(r.code)))].join(', ') + ')';
+}
 /** Pure: the courier the priority list gives, or null (none of them serves this PIN). */
 export function spPriorityPick(rates, groups) {
   for (const g of groups || []) {
@@ -279,8 +292,14 @@ export async function spPlan(env, order, row, { hint = null } = {}) {
       if (bd) { pick = bd; alloc = { ...(alloc || {}), note: `Blue Dart for COD to ${st} (₹${bd.charge}; ${inTest && !spBluedartStates(s).includes(st) ? 'RTO test' : 'low-RTO state'})` }; }
     }
   } catch (e) { console.error('bluedart route', e.message); }
-  const pri = spPriorityPick(rates, spPriority(s));
-  if (pri) { pick = pri; alloc = { ...(alloc || {}), note: `Priority courier: ${courierLabel(pri.code)} (₹${pri.charge})` }; }
+  if (spStrict(s)) {
+    const pri = spPriorityPick(delivers(rates), spPriority(s));
+    pick = pri || null;
+    alloc = { ...(alloc || {}), note: pri ? `Priority courier: ${courierLabel(pri.code)} (₹${pri.charge}, delivers here)` : `Not shipped: ${spSkipWhy(rates)}` };
+  } else {
+    const pri = spPriorityPick(rates, spPriority(s));
+    if (pri) { pick = pri; alloc = { ...(alloc || {}), note: `Priority courier: ${courierLabel(pri.code)} (₹${pri.charge})` }; }
+  }
   return { ...base, pickup, rates, pick, error, edd, range, hinted: !!hint, alloc_note: alloc?.note || '', alloc_table: alloc?.table || null };
 }
 
@@ -298,7 +317,7 @@ export function shadowfaxTurn(s = {}, orderId = '', t = now()) {
  * Book with ShipPrime. Safe to call again: an order that already has a live AWB is returned as it is; a booking that
  * stopped half way (no AWB saved) is looked up by its reference before a new one is made.
  */
-export async function spBook(env, order, row, { tpl = '' } = {}) {
+export async function spBook(env, order, row, { tpl = '', hint = null } = {}) {
   const db = env.DB, id = String(row.order_id);
   if (!row.converted_at && Number(row.convert_started_at) > now() - 15 * 60) throw new Error('The customer is paying online right now (pay-online offer). Book it again in 15 minutes: it will go as prepaid if they paid.');
   let rec = await db.prepare('SELECT * FROM shipments WHERE order_id=?').bind(id).first();
@@ -317,8 +336,13 @@ export async function spBook(env, order, row, { tpl = '' } = {}) {
     await db.prepare("DELETE FROM shipments WHERE order_id=? AND COALESCE(awb,'')=''").bind(id).run(); rec = null;
   }
 
-  const plan = await spPlan(env, order, row);
+  const plan = await spPlan(env, order, row, { hint });
   const want = String(tpl || '').toUpperCase();
+  const strict = spStrict(env.SETTINGS?.shipping || {});
+  if (strict && !want && !plan.pick) {
+    if (!rec) await db.prepare("DELETE FROM shipments WHERE order_id=? AND COALESCE(awb,'')='' AND provider='shipprime'").bind(id).run().catch(() => {});
+    const er = new Error(`${row.order_name || id}: not shipped, ${plan.error ? 'ShipPrime: ' + plan.error : spSkipWhy(plan.rates)}.`); er.skipped = true; throw er;
+  }
   /* DTDC is never used (owner, 24 Nov 2026), unless chosen by hand */
   if (!/^DTDC/.test(want)) {
     plan.rates = (plan.rates || []).filter((r) => !/^DTDC/i.test(String(r.code || '')));
@@ -345,8 +369,9 @@ export async function spBook(env, order, row, { tpl = '' } = {}) {
     /* the chosen courier does not deliver there: let ShipPrime try the others in our order (nothing was created) */
     if (e.code === 'NOT_SERVICEABLE' && body.preferredTpls?.length === 1) {
       const ss = env.SETTINGS?.shipping || {}, first = body.preferredTpls[0];
-      const pr = spPriorityOrder(plan.rates, spPriority(ss), first);
-      const rest = [...pr, ...spFallbacks(plan.rates, spPrefer(ss), first).filter((c) => !pr.includes(c))].filter((c) => !/^DTDC/i.test(c));
+      const pr = spPriorityOrder(strict ? delivers(plan.rates) : plan.rates, spPriority(ss), first);
+      /* strict: only the other priority couriers that deliver here, never Delhivery Air or any other fallback */
+      const rest = (strict ? pr : [...pr, ...spFallbacks(plan.rates, spPrefer(ss), first).filter((c) => !pr.includes(c))]).filter((c) => !/^DTDC/i.test(c));
       if (rest.length) {
         try { j = await sp(env, 'POST', '/v1/forward', { ...body, preferredTpls: rest }); e = null; note = `${courierLabel(body.preferredTpls[0])} refused (${String(e0.message || '').slice(0, 160)}), so ShipPrime used the next courier`; }
         catch (e2) { e = e2; }

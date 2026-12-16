@@ -113,3 +113,14 @@ test('arrival date: pickup on the next working day, then the delivery days, Sund
   assert.equal(arrivalDate(2, sat), '2026-10-28');
   assert.equal(arrivalDate(6, sat), '2026-11-02');          /* Sun 1 Nov skipped */
 });
+
+test('17 Dec priority: Delhivery Premium, then Xpressbees; strict skip reasons', async () => {
+  const { spPriority, spPriorityPick, spSkipWhy, spStrict } = await import('./shipprime.js');
+  const g = spPriority({});
+  assert.deepEqual(g, [['DELHIVERY_PREMIUM'], ['XPRESSBEES']]);
+  assert.equal(spStrict({}), true);
+  const rates = [{ code: 'DELHIVERY_AIR', charge: 60, ok: true }, { code: 'XPRESSBEES', charge: 70, ok: true }, { code: 'DELHIVERY_PREMIUM', charge: 80, ok: null }];
+  assert.equal(spPriorityPick(rates.filter((r) => r.ok === true), g).code, 'XPRESSBEES');
+  assert.match(spSkipWhy([{ code: 'BLUEDART', charge: 90, ok: true }, { code: 'DELHIVERY_PREMIUM', charge: 80, ok: null }]), /only Blue Dart/);
+  assert.match(spSkipWhy([{ code: 'XPRESSBEES', charge: 70, ok: false }]), /no courier/);
+});
