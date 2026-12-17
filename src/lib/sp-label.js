@@ -129,7 +129,7 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   const src = await PDFLib.PDFDocument.load(bytes);
   const doc = await PDFLib.PDFDocument.create();
   const page = doc.addPage([W, H]);
-  const SHIFT = 48;                                                   /* room at the very top for the URGENT DELIVERY banner */
+  const SHIFT = 56;                                                   /* room at the very top for the URGENT DELIVERY banner */
   const cut0 = head.y + 9;                                            /* everything above ShipPrime's "Shipped By" */
   const top = await doc.embedPage(src.getPages()[0], { left: 0, bottom: cut0, right: W, top: H });
   const cut = cut0 - SHIFT;                                           /* ShipPrime's part moves down unscaled (barcodes stay full size) */
@@ -146,9 +146,9 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
 
   /* 0. big banner across the top: URGENT DELIVERY (white on black) + IMPORTANT DELIVERY under it */
   const urgent = 'URGENT DELIVERY', us = 16, imp = 'IMPORTANT DELIVERY', is = 12;
-  box(L, H - 25, R - L, 21, 4, { color: ink });
-  caps(urgent, (L + R) / 2 - capsW(urgent, us, bold, 1.5) / 2, H - 20, us, bold, white, 1.5);
-  caps(imp, (L + R) / 2 - capsW(imp, is, bold, 1.2) / 2, H - 40, is, bold, ink, 1.2);
+  box(L, H - 33, R - L, 21, 4, { color: ink });
+  caps(urgent, (L + R) / 2 - capsW(urgent, us, bold, 1.5) / 2, H - 28, us, bold, white, 1.5);
+  caps(imp, (L + R) / 2 - capsW(imp, is, bold, 1.2) / 2, H - 48, is, bold, ink, 1.2);
 
   /* the customer's name, address and mobile, redrawn bigger (same text ShipPrime printed, nothing hidden) */
   const shipTo = lines.find((l) => /^shipped to$/i.test(l.str));
