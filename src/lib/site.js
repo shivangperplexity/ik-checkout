@@ -204,12 +204,13 @@ export async function siteChat(env, b, city = '') {
   await logChat(env, b, 'user', last.content, false, city);
   let out;
   /* opened from a WhatsApp track link (?k=): "where is my order" gets that order's live status */
-  if (b.k && /\b(where|kaha|kahan|kab|when|status|track|deliver|pahunch|aayega|ayega|dispatch|ship)/i.test(last.content)) {
+  if ((b.k || b.phone) && /\b(where|kaha|kahan|kab|when|status|track|deliver|pahunch|aayega|ayega|dispatch|ship)/i.test(last.content)) {
     try {
       const { readTrackKey } = await import('./self-cancel.js');
-      const id = await readTrackKey(env, b.k);
+      const id = b.k ? await readTrackKey(env, b.k) : '';
       const o = id ? await env.DB.prepare('SELECT phone, order_name FROM orders WHERE order_id=?').bind(id).first() : null;
-      const a = o ? await autoTicket(env, o.phone, 'Where is my order', o.order_name) : null;
+      const ph = o ? o.phone : b.phone, on = o ? o.order_name : String(b.order || '');
+      const a = ph ? await autoTicket(env, ph, 'Where is my order', on) : null;
       if (a && a.reply) out = { ok: true, text: a.reply, handoff: false };
     } catch (e) { console.error('chat order status', e.message); }
   }
@@ -309,7 +310,9 @@ export async function handleSite(req, env) {
     if (path === '/api/site/chat' && req.method === 'POST') {
       if (!(await limit('chat:' + ip, 40))) return json({ ok: true, text: 'You have asked a lot of questions in a short time. Message us on WhatsApp and the team will help.', handoff: true });
       const { ipPlace } = await import('./edd.js');
-      return json(await siteChat(env, b, ipPlace(req).city));
+      /* logged in on the track page (Bearer): the assistant knows whose orders these are; never taken from the body */
+      const tokPhone = await readToken(env, String(req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''), 'site').catch(() => '');
+      return json(await siteChat(env, { ...b, phone: tokPhone || '' }, ipPlace(req).city));
     }
     /* the link in every WhatsApp order message: logs in to that order's number without a code */
     if (path === '/api/site/link' && req.method === 'POST') {
