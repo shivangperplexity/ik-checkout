@@ -129,6 +129,15 @@ export const ORDER_CONFIRM_V1 = {
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
   ],
 };
+/* 18 Dec 2026 (owner): the order check with Confirm / Cancel / Track Your Order (the signed track page, where the
+   customer can see the order, change the address and ask the assistant "where is my order"). */
+export const ORDER_CONFIRM_V3 = {
+  name: 'ik_order_confirm_v3', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: ORDER_CONFIRM_V1.components[0].text, example: ORDER_CONFIRM_V1.components[0].example },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }, { ...TRACK_BTN, text: 'Track Your Order' }] },
+  ],
+};
 /* 15 Dec 2026 (owner): the order check with the pay-online offer in the same message, short so WhatsApp shows it
    whole. Quick replies only, in the owner's order; "Pay Online & Save 20%" answers in the chat with the
    inkkulture.in pay page (lib/wa-oc.js OC_PAY). 20% = settings.convert.pct (match on). Sent only to plain COD orders
@@ -172,4 +181,4 @@ export const SHIP_FAILED_V2 = {
   ],
 };
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3];

@@ -40,7 +40,7 @@ async function liveTrack(env, o) {
     const { trackRaw } = await import('./shiprocket.js');
     const { summarize } = await import('./sr-scan.js');
     const s = summarize(await Promise.race([trackRaw(env, o.awb, o), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 6000))]));
-    return { stage: s.stage, edd: s.edd, scans: s.scans.slice(0, 8).map((x) => ({ at: x.at, text: x.text, place: x.location })) };
+    return { stage: s.stage, edd: s.edd, scans: s.scans.slice(0, 20).map((x) => ({ at: x.at, text: x.text, place: x.location })) };
   } catch { return null; }
 }
 
@@ -86,7 +86,7 @@ async function customerOrders0(env, phone) {
     return {
       name: o.order_name, date: Number(o.created_at), total: Math.round(Number(o.total_paise) / 100), pay: o.method === 'cod' ? 'Cash on delivery' : 'Paid online',
       status: st.text, key: st.key, step: st.step, edd: edd && !['delivered', 'returned', 'cancelled'].includes(st.key) ? edd : '',
-      awb: o.awb || '', track_url: o.awb ? trackUrlOf(o) : '', scans: live?.scans || [], items,
+      awb: o.awb || '', courier: String(o.courier || '').replace(/\s+(Surface|Air|Premium|DS.*)$/i, ''), dest: [o.city, o.pincode].filter(Boolean).join(' '), track_url: o.awb ? trackUrlOf(o) : '', scans: live?.scans || [], items,
       can_cancel: codOnly(o) && cancellable({ ...o, stage: live?.stage || o.stage }),
       cancel_by: 'code',
     };
@@ -203,6 +203,18 @@ export async function siteChat(env, b, city = '') {
   if (!last) return { ok: false, error: 'Type a question' };
   await logChat(env, b, 'user', last.content, false, city);
   let out;
+  /* opened from a WhatsApp track link (?k=): "where is my order" gets that order's live status */
+  if ((b.k || b.phone) && /\b(where|kaha|kahan|kab|when|status|track|deliver|pahunch|aayega|ayega|dispatch|ship)/i.test(last.content)) {
+    try {
+      const { readTrackKey } = await import('./self-cancel.js');
+      const id = b.k ? await readTrackKey(env, b.k) : '';
+      const o = id ? await env.DB.prepare('SELECT phone, order_name FROM orders WHERE order_id=?').bind(id).first() : null;
+      const ph = o ? o.phone : b.phone, on = o ? o.order_name : String(b.order || '');
+      const a = ph ? await autoTicket(env, ph, 'Where is my order', on) : null;
+      if (a && a.reply) out = { ok: true, text: a.reply, handoff: false };
+    } catch (e) { console.error('chat order status', e.message); }
+  }
+  if (out) { await logChat(env, b, 'assistant', out.text, out.handoff, city); return out; }
   if (!aiOn(env)) out = { ok: true, text: 'Our assistant is resting right now. Message us on WhatsApp and the team will reply.', handoff: true };
   else {
     const thread = msgs.slice(0, msgs.lastIndexOf(last));
@@ -298,7 +310,9 @@ export async function handleSite(req, env) {
     if (path === '/api/site/chat' && req.method === 'POST') {
       if (!(await limit('chat:' + ip, 40))) return json({ ok: true, text: 'You have asked a lot of questions in a short time. Message us on WhatsApp and the team will help.', handoff: true });
       const { ipPlace } = await import('./edd.js');
-      return json(await siteChat(env, b, ipPlace(req).city));
+      /* logged in on the track page (Bearer): the assistant knows whose orders these are; never taken from the body */
+      const tokPhone = await readToken(env, String(req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''), 'site').catch(() => '');
+      return json(await siteChat(env, { ...b, phone: tokPhone || '' }, ipPlace(req).city));
     }
     /* the link in every WhatsApp order message: logs in to that order's number without a code */
     if (path === '/api/site/link' && req.method === 'POST') {
