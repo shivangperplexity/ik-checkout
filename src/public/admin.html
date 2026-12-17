@@ -624,7 +624,9 @@ function start(){$('#login').classList.add('hide');$('#app').classList.remove('h
   if(window.matchMedia&&matchMedia('(max-width:640px)').matches&&$('#nav').parentNode!==document.body)document.body.appendChild($('#nav'));
   $('#nav').onclick=function(e){var b=e.target.closest('button');if(b)go(b.dataset.t)};go(tab);setTimeout(tick,1500);setTimeout(chatCount,700);
  clearInterval(timer);timer=setInterval(function(){if(document.hidden)return;tick();if(tab==='live')loadLive(true);else if(tab==='home'&&!AS.busy&&!Object.keys(AS.props).some(function(k){return AS.props[k].state==='running'})&&(AS.tick=(AS.tick||0)+1)%6===0)loadHome(true);else if((tab==='orders'||tab==='unshipped')&&!$('#ov').innerHTML)loadOrders(true);else if(tab==='ship'&&!SH.syncing&&!shSel().length&&!SH.report&&(SH.tick=(SH.tick||0)+1)%6===0)loadShip(true);else if(tab==='chats'&&!$('#ov').innerHTML&&(CH.tick=(CH.tick||0)+1)%2===0)loadChats(true);if((CH.ct=(CH.ct||0)+1)%6===1)chatCount()},5000);
- if(/^#chat=\d{10}$/.test(location.hash)){CH.phone=location.hash.slice(6);history.replaceState(null,'',location.pathname);go('chats')}}
+ if(/^#chat=\d{10}$/.test(location.hash)){CH.phone=location.hash.slice(6);history.replaceState(null,'',location.pathname);go('chats')}
+ /* #order=<id> opens that order's drawer on To ship (the drawer pauses the 5 s refresh) */
+ if(/^#order=[\w-]{1,40}$/.test(location.hash)){var oid=location.hash.slice(7);history.replaceState(null,'',location.pathname);go('unshipped');openOrder(oid)}}
 function go(t){if(t!=='more'&&t!=='home'&&!moreName(t)&&!TABS.some(function(x){return x[0]===t}))t='home';tab=t;var inMore=t==='more'||!!moreName(t);
  [].forEach.call(document.querySelectorAll('#nav button'),function(b){b.classList.toggle('on',b.dataset.t===t||(inMore&&b.dataset.t==='more'))});
  var ml=$('#morelbl');if(ml)ml.textContent=moreName(t)?'More · '+moreName(t):'More';$('#main').onclick=null;
@@ -994,7 +996,7 @@ function bulkShip(prov){var ids=selIds();if(!ids.length)return;prov=prov==='ship
  /* ShipPrime: check the token is in before booking anything */
  if(prov==='shipprime'&&!SP_OK){rpc('settings').then(function(j){if(j.shipping&&j.shipping.shipprime_ok){SP_OK=true;bulkShip(prov)}else{toast('ShipPrime is not connected yet: paste its API token in Settings, Shipping carriers');go('settings')}}).catch(function(er){toast(er.message)});return}
  var unc=ids.filter(function(id){var o=S.rows[id];return o.method==='cod'&&!o.confirmed_at}).length;
- var what=prov==='shipprime'?'with ShipPrime (your courier order for each, Blue Dart last)? This creates the AWBs and labels; ShipPrime charges its wallet after pickup.':'with Shiprocket (cheapest courier for each)? This creates the AWBs, asks for pickup and charges your Shiprocket wallet for every order.';
+ var what=prov==='shipprime'?'with ShipPrime (Delhivery Premium, then Xpressbees, only where it delivers; others skipped)? This creates the AWBs and labels; ShipPrime charges its wallet after pickup.':'with Shiprocket (cheapest courier for each)? This creates the AWBs, asks for pickup and charges your Shiprocket wallet for every order.';
  if(!confirm('Book '+ids.length+' order'+(ids.length>1?'s':'')+' '+what+(unc?'\n\n'+unc+' of them '+(unc>1?'are COD orders':'is a COD order')+' the customer has not confirmed yet.':'')))return;
  BULK=true;S.report='';var res=[],i=0,gb=$(prov==='shipprime'?'#bulk_sp':'#bulk_go');
  function finish(){BULK=false;var ok=res.filter(function(r){return r.ok}),bad=res.length-ok.length;ok.forEach(function(r){delete S.sel[r.id]});
