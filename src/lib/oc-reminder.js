@@ -3,7 +3,8 @@
  * within 4 hours gets one reminder (ik_order_confirm_reminder_v1) with the same Confirm / Edit Address / Cancel
  * buttons. Once per order (orders.oc_reminded_at), only 9 am to 9:30 pm IST (a night order gets it in the morning),
  * only for orders up to 3 days old, never for confirmed, cancelled, paid, packed or booked orders, and only once Meta
- * has approved the template.
+ * has approved the template. orders.confirmed_at is set at checkout for every COD order, so "not confirmed" means
+ * no tap of any kind on WhatsApp (no inbound message for the order).
  */
 import { awake } from './cod-warning.js';
 const now = () => Math.floor(Date.now() / 1000);
@@ -16,7 +17,7 @@ export async function ocReminders(env, { max = 20, t = now() } = {}) {
   if (!awake(t)) return { skipped: 'night' };
   const { fireTrigger, metaTemplate } = await import('./whatsapp.js');
   if ((await metaTemplate(env, cfg.name).catch(() => null))?.status !== 'APPROVED') return { skipped: 'template not approved' };
-  const rows = (await env.DB.prepare(`SELECT o.* FROM orders o WHERE o.method='cod' AND o.status='placed' AND o.confirmed_at IS NULL AND o.converted_at IS NULL
+  const rows = (await env.DB.prepare(`SELECT o.* FROM orders o WHERE o.method='cod' AND o.status='placed' AND o.converted_at IS NULL
       AND COALESCE(o.advance_paise,0)=0 AND o.packed_at IS NULL AND o.shipped_at IS NULL AND o.oc_reminded_at IS NULL AND o.order_id IS NOT NULL AND o.phone IS NOT NULL
       AND o.created_at<? AND o.created_at>?
       AND EXISTS (SELECT 1 FROM messages m WHERE m.order_name=o.order_name AND m.direction='out' AND m.trigger='order_confirm' AND m.status IN ('sent','delivered','read'))
