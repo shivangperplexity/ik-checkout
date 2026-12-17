@@ -40,7 +40,7 @@ async function liveTrack(env, o) {
     const { trackRaw } = await import('./shiprocket.js');
     const { summarize } = await import('./sr-scan.js');
     const s = summarize(await Promise.race([trackRaw(env, o.awb, o), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 6000))]));
-    return { stage: s.stage, edd: s.edd, scans: s.scans.slice(0, 8).map((x) => ({ at: x.at, text: x.text, place: x.location })) };
+    return { stage: s.stage, edd: s.edd, scans: s.scans.slice(0, 20).map((x) => ({ at: x.at, text: x.text, place: x.location })) };
   } catch { return null; }
 }
 
@@ -86,7 +86,7 @@ async function customerOrders0(env, phone) {
     return {
       name: o.order_name, date: Number(o.created_at), total: Math.round(Number(o.total_paise) / 100), pay: o.method === 'cod' ? 'Cash on delivery' : 'Paid online',
       status: st.text, key: st.key, step: st.step, edd: edd && !['delivered', 'returned', 'cancelled'].includes(st.key) ? edd : '',
-      awb: o.awb || '', track_url: o.awb ? trackUrlOf(o) : '', scans: live?.scans || [], items,
+      awb: o.awb || '', courier: String(o.courier || '').replace(/\s+(Surface|Air|Premium|DS.*)$/i, ''), dest: [o.city, o.pincode].filter(Boolean).join(' '), track_url: o.awb ? trackUrlOf(o) : '', scans: live?.scans || [], items,
       can_cancel: codOnly(o) && cancellable({ ...o, stage: live?.stage || o.stage }),
       cancel_by: 'code',
     };
