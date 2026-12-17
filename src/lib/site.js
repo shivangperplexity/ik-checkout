@@ -203,6 +203,17 @@ export async function siteChat(env, b, city = '') {
   if (!last) return { ok: false, error: 'Type a question' };
   await logChat(env, b, 'user', last.content, false, city);
   let out;
+  /* opened from a WhatsApp track link (?k=): "where is my order" gets that order's live status */
+  if (b.k && /\b(where|kaha|kahan|kab|when|status|track|deliver|pahunch|aayega|ayega|dispatch|ship)/i.test(last.content)) {
+    try {
+      const { readTrackKey } = await import('./self-cancel.js');
+      const id = await readTrackKey(env, b.k);
+      const o = id ? await env.DB.prepare('SELECT phone, order_name FROM orders WHERE order_id=?').bind(id).first() : null;
+      const a = o ? await autoTicket(env, o.phone, 'Where is my order', o.order_name) : null;
+      if (a && a.reply) out = { ok: true, text: a.reply, handoff: false };
+    } catch (e) { console.error('chat order status', e.message); }
+  }
+  if (out) { await logChat(env, b, 'assistant', out.text, out.handoff, city); return out; }
   if (!aiOn(env)) out = { ok: true, text: 'Our assistant is resting right now. Message us on WhatsApp and the team will reply.', handoff: true };
   else {
     const thread = msgs.slice(0, msgs.lastIndexOf(last));
