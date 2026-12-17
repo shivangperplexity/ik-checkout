@@ -129,7 +129,7 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   const src = await PDFLib.PDFDocument.load(bytes);
   const doc = await PDFLib.PDFDocument.create();
   const page = doc.addPage([W, H]);
-  const SHIFT = 30;                                                   /* room at the very top for the URGENT DELIVERY banner */
+  const SHIFT = 48;                                                   /* room at the very top for the URGENT DELIVERY banner */
   const cut0 = head.y + 9;                                            /* everything above ShipPrime's "Shipped By" */
   const top = await doc.embedPage(src.getPages()[0], { left: 0, bottom: cut0, right: W, top: H });
   const cut = cut0 - SHIFT;                                           /* ShipPrime's part moves down unscaled (barcodes stay full size) */
@@ -144,10 +144,34 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   const rounded = (x, yb, w, h, r) => `M ${x + r} ${-yb - h} H ${x + w - r} Q ${x + w} ${-yb - h} ${x + w} ${-yb - h + r} V ${-yb - r} Q ${x + w} ${-yb} ${x + w - r} ${-yb} H ${x + r} Q ${x} ${-yb} ${x} ${-yb - r} V ${-yb - h + r} Q ${x} ${-yb - h} ${x + r} ${-yb - h} Z`;
   const box = (x, yb, w, h, r, o) => page.drawSvgPath(rounded(x, yb, w, h, r), { x: 0, y: 0, ...o });
 
-  /* 0. big banner across the top */
-  const urgent = 'URGENT DELIVERY', us = 17;
-  box(L, H - SHIFT + 4, R - L, SHIFT - 9, 4, { color: ink });
-  caps(urgent, (L + R) / 2 - capsW(urgent, us, bold, 1.5) / 2, H - SHIFT + 9.5, us, bold, white, 1.5);
+  /* 0. big banner across the top: URGENT DELIVERY (white on black) + IMPORTANT DELIVERY under it */
+  const urgent = 'URGENT DELIVERY', us = 16, imp = 'IMPORTANT DELIVERY', is = 12;
+  box(L, H - 25, R - L, 21, 4, { color: ink });
+  caps(urgent, (L + R) / 2 - capsW(urgent, us, bold, 1.5) / 2, H - 20, us, bold, white, 1.5);
+  caps(imp, (L + R) / 2 - capsW(imp, is, bold, 1.2) / 2, H - 40, is, bold, ink, 1.2);
+
+  /* the customer's name, address and mobile, redrawn bigger (same text ShipPrime printed, nothing hidden) */
+  const shipTo = lines.find((l) => /^shipped to$/i.test(l.str));
+  if (shipTo) {
+    const blk = lines.filter((l) => Math.abs(l.x - shipTo.x) < 4 && l.y < shipTo.y - 5 && l.y > shipTo.y - 75).sort((a, b) => b.y - a.y);
+    const mob = blk.find((l) => /^mobile/i.test(l.str));
+    if (blk.length >= 3 && mob) {
+      const nm = blk[0], body = blk.filter((l) => l !== nm && l !== mob && l.y > mob.y);
+      const pin = body.find((l) => /^\d{6}$/.test(l.str.trim()));
+      const adr = body.filter((l) => l !== pin).map((l) => l.str.replace(/[,\s]+$/, '')).join(', ');
+      const courier = lines.find((l) => l.y > nm.y && l.y < shipTo.y + 4 && l.x > shipTo.x + 40);
+      const dy = -SHIFT, nx = shipTo.x, nameW = (courier ? courier.x : X1) - nx - 4;
+      page.drawRectangle({ x: L + 1, y: mob.y - 4 + dy, width: R - L - 2, height: nm.y - 3 - (mob.y - 4), color: white });
+      page.drawRectangle({ x: L + 1, y: nm.y - 3 + dy, width: nameW + nx - L, height: 12, color: white });
+      page.drawText(fit(bold, nm.str, 10, nameW), { x: nx, y: nm.y - 2 + dy, size: 10, font: bold, color: ink });
+      let as = 9, al = wrap(reg, adr + (pin ? ', ' + pin.str.trim() : ''), as, X1 - nx, 4);
+      if (al.length > 3) { as = 8; al = wrap(reg, adr + (pin ? ", " + pin.str.trim() : ""), as, X1 - nx, 3); }
+      const step = as + 1.6, a0 = nm.y - 14;
+      al.forEach((t, k) => page.drawText(t, { x: nx, y: a0 - k * step + dy, size: as, font: reg, color: ink }));
+      const mt = 'Mobile: ' + mob.str.replace(/^mobile:?\s*/i, '');
+      page.drawText(fit(bold, mt, 11, X1 - nx), { x: nx, y: Math.min(a0 - al.length * step - 2, mob.y) + dy, size: 11, font: bold, color: ink });
+    }
+  }
 
   /* the outer frame, continued below the kept part */
   page.drawRectangle({ x: L, y: BOTTOM, width: R - L, height: cut - BOTTOM, borderColor: soft, borderWidth: 0.7, color: white });
