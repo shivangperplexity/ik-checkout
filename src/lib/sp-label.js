@@ -124,14 +124,16 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   if (!head || head.y < 60 || head.y > 260) return rebrandShipper(bytes, brand);
   const below = lines.filter((l) => l.y < head.y - 2 && l.y > head.y - 80 && Math.abs(l.x - head.x) < 4).sort((a, b) => b.y - a.y);
   const name = below[0]?.str || '';
-  const addr = below.filter((l) => l.str !== name).map((l) => l.str).join(', ');
+  const addr = below.filter((l) => l.str !== name).map((l) => l.str.replace(/[,\s]+$/, '')).join(', ');
 
   const src = await PDFLib.PDFDocument.load(bytes);
   const doc = await PDFLib.PDFDocument.create();
   const page = doc.addPage([W, H]);
-  const cut = head.y + 9;                                             /* everything above ShipPrime's "Shipped By" */
-  const top = await doc.embedPage(src.getPages()[0], { left: 0, bottom: cut, right: W, top: H });
-  page.drawPage(top, { x: 0, y: cut, width: W, height: H - cut });
+  const SHIFT = 30;                                                   /* room at the very top for the URGENT DELIVERY banner */
+  const cut0 = head.y + 9;                                            /* everything above ShipPrime's "Shipped By" */
+  const top = await doc.embedPage(src.getPages()[0], { left: 0, bottom: cut0, right: W, top: H });
+  const cut = cut0 - SHIFT;                                           /* ShipPrime's part moves down unscaled (barcodes stay full size) */
+  page.drawPage(top, { x: 0, y: cut, width: W, height: H - cut0 });
   const bold = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold), reg = await doc.embedFont(PDFLib.StandardFonts.Helvetica), ital = await doc.embedFont(PDFLib.StandardFonts.HelveticaOblique);
   /* thermal printers turn anything lighter than mid-grey into nothing: every mark is black, lines at least 0.6 pt */
   const ink = PDFLib.rgb(0, 0, 0), white = PDFLib.rgb(1, 1, 1), grey = ink, soft = ink, hair = ink;
@@ -141,6 +143,11 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   const capsW = (t, size, font, gap = 0.9) => [...t].reduce((n, ch) => n + font.widthOfTextAtSize(ch, size) + gap, 0) - gap;
   const rounded = (x, yb, w, h, r) => `M ${x + r} ${-yb - h} H ${x + w - r} Q ${x + w} ${-yb - h} ${x + w} ${-yb - h + r} V ${-yb - r} Q ${x + w} ${-yb} ${x + w - r} ${-yb} H ${x + r} Q ${x} ${-yb} ${x} ${-yb - r} V ${-yb - h + r} Q ${x} ${-yb - h} ${x + r} ${-yb - h} Z`;
   const box = (x, yb, w, h, r, o) => page.drawSvgPath(rounded(x, yb, w, h, r), { x: 0, y: 0, ...o });
+
+  /* 0. big banner across the top */
+  const urgent = 'URGENT DELIVERY', us = 17;
+  box(L, H - SHIFT + 4, R - L, SHIFT - 9, 4, { color: ink });
+  caps(urgent, (L + R) / 2 - capsW(urgent, us, bold, 1.5) / 2, H - SHIFT + 9.5, us, bold, white, 1.5);
 
   /* the outer frame, continued below the kept part */
   page.drawRectangle({ x: L, y: BOTTOM, width: R - L, height: cut - BOTTOM, borderColor: soft, borderWidth: 0.7, color: white });
@@ -195,12 +202,10 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   };
   let shown = rows, used = 0;
   if (rows.length && rows.length * 15 <= room) {
-    const rowH = Math.min(40, room / rows.length);
-    const pics = await Promise.all(rows.map((r) => thumb(r.image)));
+    const rowH = Math.min(24, room / rows.length);
     for (let i = 0; i < rows.length; i++) {
-      const r = rows[i], top = y - i * rowH, img = rowH - 5, cy = top - rowH / 2;
+      const r = rows[i], top = y - i * rowH, img = -6, cy = top - rowH / 2;
       if (i) page.drawLine({ start: { x: X0 + img + 6, y: top }, end: { x: X1, y: top }, thickness: 0.5, color: hair });
-      await drawThumb(pics[i], X0, top - 2.5 - img, img);
       const tx = X0 + img + 7, tw = X1 - 18 - tx, ts = rowH >= 24 ? 8 : rowH >= 18 ? 7 : 6.5, two = r.size && rowH >= 18;
       page.drawText(fit(bold, r.title, ts, tw), { x: tx, y: two ? cy + 1.2 : cy - ts / 3, size: ts, font: bold, color: ink });
       if (two) page.drawText(fit(reg, r.size, 7, tw), { x: tx, y: cy - 8, size: 7, font: reg, color: grey });
@@ -213,12 +218,10 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
     const fitsAll = rows.length <= perCol * 2;
     shown = rows.slice(0, fitsAll ? rows.length : perCol * 2 - 1);
     const nCol = Math.ceil(shown.length / 2), rowH = Math.min(18, (room - (fitsAll ? 0 : 9)) / nCol);
-    const pics = await Promise.all(shown.map((r) => thumb(r.image)));
     for (let i = 0; i < shown.length; i++) {
       const r = shown[i], col = i < nCol ? 0 : 1, k = col ? i - nCol : i, cx0 = X0 + col * (colW + gap);
-      const top = y - k * rowH, img = rowH - 3, cy = top - rowH / 2, rr = Math.min(5, rowH / 2 - 1.5);
+      const top = y - k * rowH, img = -4, cy = top - rowH / 2, rr = Math.min(5, rowH / 2 - 1.5);
       if (k) page.drawLine({ start: { x: cx0, y: top }, end: { x: cx0 + colW, y: top }, thickness: 0.5, color: hair });
-      await drawThumb(pics[i], cx0, top - 1.5 - img, img);
       page.drawText(fit(bold, r.title, 6.5, colW - img - 5 - rr * 2 - 4), { x: cx0 + img + 4, y: cy - 2.3, size: 6.5, font: bold, color: ink });
       badge(r, cx0 + colW - rr - 0.5, cy, rr);
     }
