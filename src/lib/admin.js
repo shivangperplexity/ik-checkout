@@ -3552,6 +3552,31 @@ export async function runAutomations(env) {
       await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('oc_test_last', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: now(), ...res })).run();
     }
   } catch (e) { console.error('oc test', e.message); }
+  /* replies that failed (Meta 131042, 16-17 Dec 2026) sent again, owner-approved: settings 'tap_replay_req' =
+     {"taps":[{"order":"<order_id>","action":"OC_CANCEL"|"ADDR_EDIT"}]}. Each tap is handled as if the customer had
+     just tapped it (same checks: cancelled / shipped orders get the usual answer), once; results in 'tap_replay_last'. */
+  try {
+    const q = await env.DB.prepare("DELETE FROM settings WHERE k='tap_replay_req' RETURNING v").first().catch(() => null);
+    if (q) {
+      const b = JSON.parse(String(q.v));
+      const fresh = await withSettingsFresh(env);
+      const res = [];
+      for (const t of (b.taps || []).slice(0, 20)) {
+        const o = await env.DB.prepare('SELECT order_id, order_name, phone FROM orders WHERE order_id=?').bind(String(t.order)).first().catch(() => null);
+        if (!o) { res.push({ order: t.order, error: 'no order' }); continue; }
+        const rep = { action: t.action === 'ADDR_EDIT' ? 'EDIT' : t.action, orderId: String(o.order_id), from: '91' + o.phone };
+        const since = Math.floor(Date.now() / 1000) - 2;
+        try {
+          if (t.action === 'ADDR_EDIT') { const A = await import('./wa-address.js'); await A.handleAddressReply(fresh, rep); }
+          else if (t.action === 'OC_CANCEL') { const O = await import('./wa-oc.js'); await O.handleOcReply(fresh, rep); }
+          else { res.push({ order: o.order_name, error: 'action not allowed' }); continue; }
+          const m = await env.DB.prepare("SELECT status, error FROM messages WHERE direction='out' AND phone=? AND ts>=? ORDER BY ts DESC LIMIT 1").bind(String(o.phone), since).first().catch(() => null);
+          res.push({ order: o.order_name, action: t.action, status: m?.status || 'no-log', error: m?.error || '' });
+        } catch (e) { res.push({ order: o.order_name, error: String(e.message || e).slice(0, 200) }); }
+      }
+      await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('tap_replay_last', ?) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v").bind(JSON.stringify({ at: Math.floor(Date.now() / 1000), res })).run();
+    }
+  } catch (e) { console.error('tap replay', e.message); }
   /* status of the 15 Dec templates, kept in settings 'tpl_status_new' every 10 min until all are decided */
   try {
     const { claim } = await import('./once.js');
