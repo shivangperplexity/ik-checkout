@@ -129,7 +129,7 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   const src = await PDFLib.PDFDocument.load(bytes);
   const doc = await PDFLib.PDFDocument.create();
   const page = doc.addPage([W, H]);
-  const SHIFT = 56;                                                   /* room at the very top for the URGENT DELIVERY banner */
+  const SHIFT = 54;                                                   /* room at the very top for the URGENT DELIVERY banner */
   const cut0 = head.y + 9;                                            /* everything above ShipPrime's "Shipped By" */
   const top = await doc.embedPage(src.getPages()[0], { left: 0, bottom: cut0, right: W, top: H });
   const cut = cut0 - SHIFT;                                           /* ShipPrime's part moves down unscaled (barcodes stay full size) */
@@ -144,11 +144,12 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   const rounded = (x, yb, w, h, r) => `M ${x + r} ${-yb - h} H ${x + w - r} Q ${x + w} ${-yb - h} ${x + w} ${-yb - h + r} V ${-yb - r} Q ${x + w} ${-yb} ${x + w - r} ${-yb} H ${x + r} Q ${x} ${-yb} ${x} ${-yb - r} V ${-yb - h + r} Q ${x} ${-yb - h} ${x + r} ${-yb - h} Z`;
   const box = (x, yb, w, h, r, o) => page.drawSvgPath(rounded(x, yb, w, h, r), { x: 0, y: 0, ...o });
 
-  /* 0. big banner across the top: URGENT DELIVERY (white on black) + IMPORTANT DELIVERY under it */
-  const urgent = 'URGENT DELIVERY', us = 16, imp = 'IMPORTANT DELIVERY', is = 12;
-  box(L, H - 33, R - L, 21, 4, { color: ink });
-  caps(urgent, (L + R) / 2 - capsW(urgent, us, bold, 1.5) / 2, H - 28, us, bold, white, 1.5);
-  caps(imp, (L + R) / 2 - capsW(imp, is, bold, 1.2) / 2, H - 48, is, bold, ink, 1.2);
+  /* 0. top: big Ink Kulture logo, then URGENT DELIVERY (white on black) */
+  const tlh = 24, tls = tlh / LOGO_BOX.h, tlw = LOGO_BOX.w * tls, tly = H - 12 - tlh;
+  page.drawSvgPath(LOGO_PATH, { x: (L + R) / 2 - tlw / 2 - LOGO_BOX.x * tls, y: tly + tlh + LOGO_BOX.y * tls, scale: tls, color: ink, borderWidth: 0 });
+  const urgent = 'URGENT DELIVERY', us = 17;
+  box(L, tly - 26, R - L, 22, 4, { color: ink });
+  caps(urgent, (L + R) / 2 - capsW(urgent, us, bold, 1.6) / 2, tly - 20, us, bold, white, 1.6);
 
   /* the customer's name, address and mobile, redrawn bigger (same text ShipPrime printed, nothing hidden) */
   const shipTo = lines.find((l) => /^shipped to$/i.test(l.str));
