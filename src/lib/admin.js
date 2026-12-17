@@ -3569,6 +3569,8 @@ export async function runAutomations(env) {
         try {
           if (t.action === 'ADDR_EDIT') { const A = await import('./wa-address.js'); await A.handleAddressReply(fresh, rep); }
           else if (t.action === 'OC_CANCEL') { const O = await import('./wa-oc.js'); await O.handleOcReply(fresh, rep); }
+          /* the customer tapped Cancel but the "are you sure?" never reached them; the owner chose to cancel (17 Dec 2026) */
+          else if (t.action === 'OWNER_CANCEL') { const row = await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(String(o.order_id)).first(); const C = await import('./cancel-self.js'); const r = await C.selfCancel(fresh, row, 'tapped Cancel on WhatsApp, owner cancelled'); res.push({ order: o.order_name, action: t.action, state: r.state }); continue; }
           else { res.push({ order: o.order_name, error: 'action not allowed' }); continue; }
           const m = await env.DB.prepare("SELECT status, error FROM messages WHERE direction='out' AND phone=? AND ts>=? ORDER BY ts DESC LIMIT 1").bind(String(o.phone), since).first().catch(() => null);
           res.push({ order: o.order_name, action: t.action, status: m?.status || 'no-log', error: m?.error || '' });
