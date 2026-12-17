@@ -177,29 +177,29 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   page.drawRectangle({ x: L, y: BOTTOM, width: R - L, height: cut - BOTTOM, borderColor: soft, borderWidth: 0.7, color: white });
 
   /* 1. brand strip: [SHIPPED BY] tab · INK KULTURE wordmark · SEMI-PERMANENT TATTOOS / inkkulture.in */
-  const bandTop = cut - 5, bandH = 24, bandY = bandTop - bandH;
-  box(X0, bandY, 34, bandH, 3, { color: ink });
-  caps('SHIPPED', X0 + 17 - capsW('SHIPPED', 5.4, bold, 0.3) / 2, bandY + 13.5, 5.4, bold, white, 0.3);
-  caps('BY', X0 + 17 - capsW('BY', 5.4, bold, 0.3) / 2, bandY + 5.5, 5.4, bold, white, 0.3);
-  const lh = 15, ls = lh / LOGO_BOX.h, lx = X0 + 41, ly = bandY + (bandH - lh) / 2;
+  const bandTop = cut - 5, bandH = 18, bandY = bandTop - bandH;
+  box(X0, bandY, 30, bandH, 3, { color: ink });
+  caps('SHIPPED', X0 + 15 - capsW('SHIPPED', 5, bold, 0.3) / 2, bandY + 10.5, 5, bold, white, 0.3);
+  caps('BY', X0 + 15 - capsW('BY', 5, bold, 0.3) / 2, bandY + 3.8, 5, bold, white, 0.3);
+  const lh = 12, ls = lh / LOGO_BOX.h, lx = X0 + 36, ly = bandY + (bandH - lh) / 2;
   page.drawSvgPath(LOGO_PATH, { x: lx - LOGO_BOX.x * ls, y: ly + lh + LOGO_BOX.y * ls, scale: ls, color: ink, borderWidth: 0 });
   const tag = 'SEMI-PERMANENT TATTOOS';
-  caps(tag, X1 - capsW(tag, 5, bold, 0.5), bandY + 13.5, 5, bold, grey, 0.5);
-  page.drawText(site, { x: X1 - bold.widthOfTextAtSize(site, 7.5), y: bandY + 4.5, size: 7.5, font: bold, color: ink });
+  caps(tag, X1 - capsW(tag, 5, bold, 0.5), bandY + 10.5, 5, bold, grey, 0.5);
+  page.drawText(site, { x: X1 - bold.widthOfTextAtSize(site, 7), y: bandY + 3, size: 7, font: bold, color: ink });
 
   /* 2. return address: big enough to read after a thermal print */
-  let y = bandY - 10;
+  let y = bandY - 8;
   const rt = 'RETURN TO ', rw = capsW(rt, 6, bold, 0.4);
   caps('RETURN TO', X0, y, 6, bold, ink, 0.4);
-  const addrLines = wrap(reg, `${brand}, ${addr}`, 7, X1 - X0 - rw, 3);
-  addrLines.forEach((t, k) => page.drawText(t, { x: X0 + rw, y: y - k * 8.5, size: 7, font: reg, color: ink }));
-  y -= (addrLines.length - 1) * 8.5 + 6;
+  const addrLines = wrap(reg, `${brand}, ${addr}`, 6, X1 - X0 - rw, 2);
+  addrLines.forEach((t, k) => page.drawText(t, { x: X0 + rw, y: y - k * 7, size: 6, font: reg, color: ink }));
+  y -= (addrLines.length - 1) * 7 + 5;
   /* perforation-style divider */
   for (let x = X0; x < X1; x += 5) page.drawLine({ start: { x, y }, end: { x: Math.min(x + 2.5, X1), y }, thickness: 0.8, color: soft });
 
   /* 3. what's inside */
   const rows = contentsRows(items), pcs = rows.reduce((n, r) => n + r.qty, 0);
-  y -= 12;
+  y -= 10;
   const pill = "WHAT'S INSIDE", pw = capsW(pill, 6, bold, 0.4) + 10;
   box(X0, y - 3.2, pw, 11.5, 5.75, { color: ink });
   caps(pill, X0 + 5, y, 6, bold, white, 0.4);
