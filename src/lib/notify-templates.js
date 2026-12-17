@@ -142,8 +142,8 @@ export const ORDER_CONFIRM_V2 = {
   ],
 };
 /* 15 Dec 2026 (owner): one reminder 4 hours after the order check if the customer has not tapped Confirm
-   (lib/oc-reminder.js). Same three buttons, so taps work exactly like the first message. Not in ALL until the
-   owner okays the wording; then it is added there and submitted. */
+   (lib/oc-reminder.js). Same three buttons, so taps work exactly like the first message. Owner okayed it on
+   17 Dec ("hamesha hona chahiye"), so it is in ALL. */
 export const ORDER_CONFIRM_REMINDER_V1 = {
   name: 'ik_order_confirm_reminder_v1', language: 'en', category: 'UTILITY',
   components: [
@@ -172,4 +172,4 @@ export const SHIP_FAILED_V2 = {
   ],
 };
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1];

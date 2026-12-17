@@ -2,12 +2,12 @@
  * 15 Dec 2026 (owner): a COD order whose customer has not tapped anything on the order check (ik_order_confirm_v1)
  * within 4 hours gets one reminder (ik_order_confirm_reminder_v1) with the same Confirm / Edit Address / Cancel
  * buttons. Once per order (orders.oc_reminded_at), only 9 am to 9:30 pm IST (a night order gets it in the morning),
- * only for orders up to a day old, never for confirmed, cancelled, paid, packed or booked orders, and only once Meta
+ * only for orders up to 3 days old, never for confirmed, cancelled, paid, packed or booked orders, and only once Meta
  * has approved the template.
  */
 import { awake } from './cod-warning.js';
 const now = () => Math.floor(Date.now() / 1000);
-export const AFTER = 4 * 3600, MAX_AGE = 24 * 3600;
+export const AFTER = 4 * 3600, MAX_AGE = 72 * 3600;
 
 export async function ocReminders(env, { max = 20, t = now() } = {}) {
   const { triggerConfig } = await import('./settings.js');

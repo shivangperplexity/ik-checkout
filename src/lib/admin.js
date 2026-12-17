@@ -3556,7 +3556,7 @@ export async function runAutomations(env) {
   try {
     const { claim } = await import('./once.js');
     const prev = await env.DB.prepare("SELECT v FROM settings WHERE k='tpl_status_new'").first().catch(() => null);
-    const names = ['ik_order_confirm_v1', 'ik_delivery_tomorrow_v1', 'ship_delivery_failed_v2', 'ndr_nudge_v2', 'ndr_rescheduled_v2', 'ndr_last_attempt_v2', 'ik_order_confirm_v2'];
+    const names = ['ik_order_confirm_v1', 'ik_delivery_tomorrow_v1', 'ship_delivery_failed_v2', 'ndr_nudge_v2', 'ndr_rescheduled_v2', 'ndr_last_attempt_v2', 'ik_order_confirm_v2', 'ik_order_confirm_reminder_v1'];
     const done = prev && names.every((n) => String(prev.v).includes(n)) && !/PENDING|IN_REVIEW|MISSING/.test(String(prev.v));
     if (!done && await claim(env, 'tplst:' + Math.floor(now() / 600), 600)) {
       const { templateDetails } = await import('./wa-migrate.js');
