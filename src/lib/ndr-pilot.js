@@ -422,7 +422,9 @@ export async function submitMissingTemplates(env) {
     const { metaTemplate, clearMetaCache } = await import('./whatsapp.js');
     clearMetaCache();
     /* order check + delivery tomorrow (15 Dec 2026, lib/notify-templates.js) */
-    if (!(await metaTemplate(env, 'ik_order_confirm_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_delivery_tomorrow_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_order_confirm_v2').catch(() => undefined)) || !(await metaTemplate(env, 'ik_order_confirm_reminder_v1').catch(() => undefined))) {
+    if (!(await metaTemplate(env, 'ik_order_confirm_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_delivery_tomorrow_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_order_confirm_v2').catch(() => undefined)) || !(await metaTemplate(env, 'ik_order_confirm_reminder_v1').catch(() => undefined))
+      /* 18 Dec 2026: the PR #20 templates were never sent to Meta, because the four above were all approved */
+      || !(await metaTemplate(env, 'ik_order_update_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_cancel_check_v1').catch(() => undefined)) || !(await metaTemplate(env, 'ik_pick_date_v1').catch(() => undefined))) {
       const nt = await action('notify_templates_submit')(env, {});
       out.notify = (nt.created || []).map((x) => `${x.name}: ${x.status}${x.error ? ' (' + x.error + ')' : ''}`);
     }
