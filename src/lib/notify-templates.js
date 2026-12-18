@@ -129,6 +129,33 @@ export const ORDER_CONFIRM_V1 = {
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
   ],
 };
+/* 18 Dec 2026 (owner): the two follow-up questions after a tap, as templates (free text and in-chat buttons are refused
+   outside the 24 h window): are you sure you want to cancel, and which day should the courier come. */
+export const CANCEL_CHECK_V1 = {
+  name: 'ik_cancel_check_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hi {{1}}, you asked to cancel your Ink Kulture order {{2}}. Please confirm below so we can cancel it, or keep it and we will ship it as planned.',
+      example: { body_text: [['Riya', '#3201']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Yes, cancel it' }, { type: 'QUICK_REPLY', text: 'No, keep my order' }] },
+  ],
+};
+export const PICK_DATE_V1 = {
+  name: 'ik_pick_date_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hi {{1}}, which day should the courier deliver your Ink Kulture order {{2}}? Tap a day below and we will inform the courier.',
+      example: { body_text: [['Riya', '#3201']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Tomorrow' }, { type: 'QUICK_REPLY', text: 'Day after tomorrow' }, { type: 'QUICK_REPLY', text: 'In 3 days' }] },
+  ],
+};
+/* 18 Dec 2026 (owner): every reply to a button tap (confirmed, cancelled, re-attempt booked, new delivery date,
+   address saved) as a template, since free text is refused outside the 24 h window (lib/whatsapp.js sendText). */
+export const ORDER_UPDATE_V1 = {
+  name: 'ik_order_update_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: 'Hi {{1}}, here is an update on your Ink Kulture order {{2}}:\n\n{{3}}\n\nReply to this message if you need any help.',
+      example: { body_text: [['Riya', '#3201', 'We have asked the courier to deliver your order again tomorrow. Please keep Rs 549 ready.']] } },
+  ],
+};
 /* 18 Dec 2026 (owner): the order check with Confirm / Cancel / Track Your Order (the signed track page, where the
    customer can see the order, change the address and ask the assistant "where is my order"). */
 export const ORDER_CONFIRM_V3 = {
@@ -181,4 +208,4 @@ export const SHIP_FAILED_V2 = {
   ],
 };
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3, ORDER_UPDATE_V1, CANCEL_CHECK_V1, PICK_DATE_V1];
