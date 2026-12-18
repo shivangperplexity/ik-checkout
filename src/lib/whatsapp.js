@@ -15,7 +15,32 @@ export const waConnected = (env) => viaG4w(env) || !!(env.WA_PHONE_ID && env.WA_
  * Free text. Only delivered inside the 24h window after the customer messaged us (a button tap counts).
  * Never throws. Returns { ok, id, via, error }: ok means the provider accepted it (delivery receipts come later, by id).
  */
+/* 18 Dec 2026 (owner): never count on the 24 h window. Interakt refuses free text whenever it thinks the customer
+   has not written in 24 h (a button tap often does not count there), so a refused text goes out again as an approved
+   UTILITY template carrying the same words: our order-update template, else the support-reply one until it is approved. */
+export const UPDATE_TEMPLATES = ['ik_order_update_v1', 'ik_support_reply_v1'];
 export async function sendText(env, phone91, text) {
+  const r = await sendText0(env, phone91, text);
+  if (r.ok || r.skipped || !/24 hours|131047|re-?engagement|messaged within/i.test(String(r.error || ''))) return r;
+  const phone = String(phone91).replace(/\D/g, '').slice(-10);
+  let name = 'there', ref = (String(text).match(/#\d{3,6}/) || [])[0] || '';
+  try {
+    const o = await env.DB.prepare("SELECT first_name, order_name FROM orders WHERE RIGHT(phone,10)=? AND order_name IS NOT NULL ORDER BY created_at DESC LIMIT 1").bind(phone).first();
+    if (o?.first_name) name = String(o.first_name).split(/\s+/)[0].slice(0, 30);
+    if (!ref && o?.order_name) ref = o.order_name;
+  } catch { /* name and order are only nice-to-have */ }
+  /* template variables may not hold new lines, tabs or 4+ spaces */
+  const body = String(text).replace(/\s*\n+\s*/g, ' · ').replace(/\s{2,}/g, ' ').trim().slice(0, 900);
+  let last = r.error;
+  for (const name_ of UPDATE_TEMPLATES) {
+    try {
+      const id = await metaSendTemplate(env, { name: name_, phone, keys: ['1', '2', '3'], values: [name, ref || 'your order', body] });
+      return { ok: true, via: 'template', template: name_, id: String(id || ''), textError: r.error };
+    } catch (e) { last = `${name_}: ${e.message}`; if (!/not found or not approved/i.test(e.message)) break; }
+  }
+  return { ...r, error: `${r.error} · template fallback failed: ${last}` };
+}
+async function sendText0(env, phone91, text) {
   { const { claim, h } = await import('./once.js');
     if (!(await claim(env, `x:${String(phone91).slice(-10)}:${h(text)}`, 180))) return { ok: false, skipped: 'duplicate', error: 'same text already sent in the last 3 minutes' }; }
   /* A reply to an inbound message goes back the way it came (processInbound sets REPLY_ROUTE): Meta only opens
@@ -206,7 +231,7 @@ export function waImage(url) {
 }
 
 /** Build and send one template on the Cloud API. keys/values are the checkout's variables in {{1}}..{{n}} order. */
-export async function metaSendTemplate(env, { name, phone, keys, values, image, video = false, orderId, lang, urlParam = '', onText = null, qrKind = 'cod' }) {
+export async function metaSendTemplate(env, { name, phone, keys, values, image, video = false, orderId, lang, urlParam = '', onText = null, qrKind = 'cod', qrDates = [] }) {
   let tpl = null;
   try { tpl = await metaTemplate(env, name); } catch (e) { console.error('metaTemplate', name, e.message); }
   if (env.WA_WABA_ID && tpl === null) throw new Error(`template "${name}" not found or not approved in WhatsApp Manager`);
@@ -249,6 +274,9 @@ export async function metaSendTemplate(env, { name, phone, keys, values, image, 
     const act = qrKind === 'oc' ? (/edit|address/i.test(t2) ? 'ADDR_EDIT' : /\bpay\b|online/i.test(t2) ? 'OC_PAY' : /cancel/i.test(t2) ? 'OC_CANCEL' : 'OC_OK')
       : qrKind === 'dt' ? (/reschedule|other date|another/i.test(t2) ? 'DT_RESCHED' : 'DT_OK')
       : qrKind === 'addr' ? (/edit|change|badl/i.test(b.text || '') ? 'ADDR_EDIT' : 'ADDR_OK') : qrKind === 'ndr' ? (no ? 'NDR_NO' : 'NDR_YES') : (no ? 'CANCEL' : 'CONFIRM');
+    /* 18 Dec: cancel check (Yes, cancel it / No, keep my order) and the delivery-day pick (a date per button, set at send time) */
+    if (qrKind === 'occx') { components.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: (/yes|cancel it/i.test(t2) && !/keep/i.test(t2) ? 'OC_CANCEL_YES' : 'OC_KEEP') + ':' + orderId }] }); continue; }
+    if (qrKind === 'dtpick') { const d = qrDates[qr.indexOf(qr.find((x) => x.i === i))]; if (d) components.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: `DT_DATE:${orderId}:${d}` }] }); continue; }
     components.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: act + ':' + orderId }] });
   }
 

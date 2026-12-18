@@ -69,6 +69,18 @@ async function interactive0(env, phone, interactive, fallback) {
   }
   return sendText(env, '91' + phone, fallback);
 }
+/* 18 Dec 2026 (owner): a follow-up question as an approved template first (works outside the 24 h window), the
+   in-chat buttons only while it waits for approval */
+async function askTpl(env, o, name, qrKind, qrDates, interactiveMsg, fallback) {
+  const { metaSendTemplate } = await import('./whatsapp.js');
+  const first = String(o.first_name || '').split(/\s+/)[0] || 'there';
+  try {
+    const id = await metaSendTemplate(env, { name, phone: o.phone, keys: ['1', '2'], values: [first, o.order_name], orderId: String(o.order_id), qrKind, qrDates });
+    await outLog(env, o.phone, { ok: true, id }, `[${name}] ${o.order_name}`);
+    return { ok: true, id };
+  } catch (e) { console.error('askTpl', name, e.message); }
+  return interactive(env, o.phone, interactiveMsg, fallback);
+}
 const rs = (p) => '₹' + (Math.round(Number(p) || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 /* the pay-online answer: a "Pay ₹… Online" button to the inkkulture.in pay page (never the Razorpay link itself) */
 async function payMessage(env, phone, orderName, p, tag = '') {
@@ -148,7 +160,7 @@ export async function handleOcReply(env0, rep) {
     }
     if (rep.action === 'OC_CANCEL') {
       if (o.status === 'cancelled') { await say(env, to, `Order ${o.order_name} is already cancelled.`); return log('already-cancelled'); }
-      await interactive(env, o.phone, buttons(`Are you sure you want to cancel order ${o.order_name}?`, [[`OC_CANCEL_YES:${o.order_id}`, 'Yes, cancel it'], [`OC_KEEP:${o.order_id}`, 'No, keep my order']]),
+      await askTpl(env, o, 'ik_cancel_check_v1', 'occx', [], buttons(`Are you sure you want to cancel order ${o.order_name}?`, [[`OC_CANCEL_YES:${o.order_id}`, 'Yes, cancel it'], [`OC_KEEP:${o.order_id}`, 'No, keep my order']]),
         `Are you sure you want to cancel order ${o.order_name}? Reply CANCEL to cancel it, or YES to keep it.`);
       return log('asked-again');
     }
@@ -169,7 +181,8 @@ export async function handleOcReply(env0, rep) {
     const pay = due(o);
     if (rep.action === 'DT_RESCHED') {
       const ds = dateChoices();
-      await interactive(env, o.phone, { type: 'list', body: { text: `Which day suits you for order ${o.order_name}?` }, action: { button: 'Pick a date', sections: [{ title: 'Delivery date', rows: ds.map((d) => ({ id: `DT_DATE:${o.order_id}:${d}`, title: nice(d) })) }] } },
+      const t0 = day(now());
+      await askTpl(env, o, 'ik_pick_date_v1', 'dtpick', [addDays(t0, 1), addDays(t0, 2), addDays(t0, 3)], { type: 'list', body: { text: `Which day suits you for order ${o.order_name}?` }, action: { button: 'Pick a date', sections: [{ title: 'Delivery date', rows: ds.map((d) => ({ id: `DT_DATE:${o.order_id}:${d}`, title: nice(d) })) }] } },
         `Which day suits you for order ${o.order_name}? Reply with a date, for example ${nice(ds[0])}.`);
       return log('dates-sent');
     }
