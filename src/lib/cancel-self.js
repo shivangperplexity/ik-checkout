@@ -19,9 +19,10 @@ export async function latestOpenOrder(env, phone) {
 }
 
 /** { state: 'cancelled' | 'requested' | 'packed' | 'shipped' | 'already' , message } — also sends the WhatsApp message. */
-export async function selfCancel(env, row, via = 'whatsapp') {
+export async function selfCancel(env, row, via = 'whatsapp', { silent = false } = {}) {
   const to = '91' + row.phone;
   const say = async (state, message) => {
+    if (silent) return { state, message };
     await sendText(env, to, message).catch(() => {});
     await logMsg(env, { direction: 'out', phone: row.phone, trigger: 'self-cancel', status: state, orderName: row.order_name, preview: message.slice(0, 120) }).catch(() => {});
     return { state, message };

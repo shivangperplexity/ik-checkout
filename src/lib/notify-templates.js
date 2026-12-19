@@ -138,6 +138,24 @@ export const ORDER_CONFIRM_V4 = {
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }, { ...TRACK_BTN, text: 'Track Your Order' }] },
   ],
 };
+/* 19 Dec 2026 (owner): 4 h after the order check, a final reminder that names the auto-cancel; 4 h after that the
+   order is cancelled (lib/oc-reminder.js ocAutoCancel) and the customer is told, with a link to order again. */
+export const ORDER_CONFIRM_FINAL_V1 = {
+  name: 'ik_order_confirm_final_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: '*Final reminder: order {{2}}*\n\nHi {{1}}, your ₹{{3}} COD order is still not confirmed. Please tap *Confirm My Order*, otherwise the order will be cancelled automatically in 4 hours.\n\nTeam Ink Kulture',
+      example: { body_text: [['Riya', '#3120', '399']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }, { ...TRACK_BTN, text: 'Track Your Order' }] },
+  ],
+};
+export const ORDER_AUTOCANCEL_V1 = {
+  name: 'ik_order_autocancel_v1', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: '*Order {{2}} cancelled*\n\nHi {{1}}, your ₹{{3}} COD order was cancelled because it was not confirmed. You can order again anytime. Please make sure to tap *Confirm My Order* on our WhatsApp message next time so we can ship it.\n\nTeam Ink Kulture',
+      example: { body_text: [['Riya', '#3120', '399']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Order Again', url: 'https://www.inkkulture.in/' }] },
+  ],
+};
 /* 18 Dec 2026 (owner): the two follow-up questions after a tap, as templates (free text and in-chat buttons are refused
    outside the 24 h window): are you sure you want to cancel, and which day should the courier come. */
 export const CANCEL_CHECK_V1 = {
@@ -217,4 +235,4 @@ export const SHIP_FAILED_V2 = {
   ],
 };
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3, ORDER_UPDATE_V1, CANCEL_CHECK_V1, PICK_DATE_V1, ORDER_CONFIRM_V4];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3, ORDER_UPDATE_V1, CANCEL_CHECK_V1, PICK_DATE_V1, ORDER_CONFIRM_V4, ORDER_CONFIRM_FINAL_V1, ORDER_AUTOCANCEL_V1];
