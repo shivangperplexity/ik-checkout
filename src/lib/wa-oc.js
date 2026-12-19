@@ -121,7 +121,8 @@ export async function fireOrderConfirm(env, fallbackKey, args) {
   if (cfg.enabled) { try { ready = (await metaTemplate(env, cfg.name))?.status === 'APPROVED'; } catch { ready = false; } }
   if (ready) {
     /* 18 Dec: Confirm / Cancel / Track Your Order once Meta approves it; fireTrigger falls back to v1 until then */
-    const r = await fireTrigger(env, 'order_confirm', { ...args, template: 'ik_order_confirm_v3' });
+    /* 19 Dec: the urgent copy (v4) once approved; fireTrigger falls back to v1 until then */
+    const r = await fireTrigger(env, 'order_confirm', { ...args, template: 'ik_order_confirm_v4' });
     if (r.ok || r.skipped === 'duplicate' || r.deferred || r.skipped === 'nophone') return r;
   }
   return fireTrigger(env, fallbackKey, args);

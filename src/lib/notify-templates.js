@@ -129,6 +129,15 @@ export const ORDER_CONFIRM_V1 = {
     { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Edit Address' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }] },
   ],
 };
+/* 19 Dec 2026 (owner): urgent, order-status wording (the v1 copy read like marketing, so few tapped Confirm) */
+export const ORDER_CONFIRM_V4 = {
+  name: 'ik_order_confirm_v4', language: 'en', category: 'UTILITY',
+  components: [
+    { type: 'BODY', text: '*Order {{2}} not confirmed yet*\n\nHi {{1}}, tap *Confirm My Order* so we can ship your ₹{{3}} COD order today. Unconfirmed orders are not dispatched.\n\nAddress: {{4}}\n\nTeam Ink Kulture',
+      example: { body_text: [['Riya', '#3120', '399', 'Flat 5, Sai Residency, Sector 18, Ulwe, Navi Mumbai 410206']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm My Order' }, { type: 'QUICK_REPLY', text: 'Cancel Order' }, { ...TRACK_BTN, text: 'Track Your Order' }] },
+  ],
+};
 /* 18 Dec 2026 (owner): the two follow-up questions after a tap, as templates (free text and in-chat buttons are refused
    outside the 24 h window): are you sure you want to cancel, and which day should the courier come. */
 export const CANCEL_CHECK_V1 = {
@@ -208,4 +217,4 @@ export const SHIP_FAILED_V2 = {
   ],
 };
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3, ORDER_UPDATE_V1, CANCEL_CHECK_V1, PICK_DATE_V1];
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3, ORDER_UPDATE_V1, CANCEL_CHECK_V1, PICK_DATE_V1, ORDER_CONFIRM_V4];
