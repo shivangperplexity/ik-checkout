@@ -56,10 +56,12 @@
   /* ---- Dec 2026: prepaid campaign (optimised for PrepaidPurchase, targeting + live ads copied from an ad set) ---- */
   function ppForm() {
     var u = $('#ads-pp'); if (!u || !P.tree || u.dataset.done) return; u.dataset.done = 1;
-    var opts = [];
-    P.tree.campaigns.forEach(function (c) { c.sets.forEach(function (s) { if (s.eff === 'ACTIVE') opts.push('<option value="' + s.id + '">' + esc(c.name + ' › ' + s.name) + '</option>'); }); });
+    var rows = [];
+    P.tree.campaigns.forEach(function (c) { c.sets.forEach(function (s) { rows.push({ id: s.id, n: c.name + ' › ' + s.name, sp: (s.m && s.m.spend) || 0 }); }); });
+    rows.sort(function (a, b) { return b.sp - a.sp; });   /* the ad set that spent most in the period first: usually the one to copy */
+    var opts = rows.map(function (r) { return '<option value="' + r.id + '">' + esc(r.n) + '</option>'; });
     u.innerHTML = '<div class="ads-h"><b>New prepaid campaign</b></div><div class="ads-m">Optimised for prepaid orders (PrepaidPurchase). Targeting and the running ads are copied from the ad set you pick.</div>' +
-      '<label>Copy from</label><select id="pp-from">' + (opts.join('') || '<option value="">No active ad set</option>') + '</select>' +
+      '<label>Copy from</label><select id="pp-from">' + (opts.join('') || '<option value="">No ad set</option>') + '</select>' +
       '<label>Daily budget (₹)</label><input id="pp-daily" type="number" min="100" value="2000">' +
       '<label><input type="checkbox" id="pp-pause" checked> Pause the campaign I copy from</label>' +
       '<label>Start as</label><select id="pp-on"><option value="ACTIVE">Active now</option><option value="PAUSED">Paused</option></select>' +
