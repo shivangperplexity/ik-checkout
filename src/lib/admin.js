@@ -3504,6 +3504,8 @@ export async function handleLabel(req, env) {
 
 /* ---------------- cron: abandoned nudge + COD reminder ---------------- */
 export async function runAutomations(env) {
+  /* 20 Dec 2026: Buy 1 Get 1 -> Buy 2 Get 1 in approved WhatsApp templates, once (owner said yes on 20 Dec); first so the 60 s limit never skips it */
+  try { const { claim } = await import('./once.js'); if (await claim(env, 'wa:b2g1_templates', 30 * 86400)) console.log('b2g1 templates', JSON.stringify(await ACTIONS.wa_templates_b2g1(env))); } catch (e) { console.error('b2g1 templates', String(e.message || e)); }
   const out = { nudged: 0, reminded: 0 };
   const t = now();
   const istMin = (() => { const d = new Date((t + 19800) * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
@@ -3547,8 +3549,6 @@ export async function runAutomations(env) {
   try { const { prepaidSweep } = await import('./meta.js'); const r = await prepaidSweep(env); if (r.sent || r.failed) out.prepaidPurchase = r; } catch (e) { console.error('prepaid purchase', e); }
   /* 11 Dec 2026 (owner: prepaid-optimised ads): make sure the PrepaidPurchase custom conversion exists (checked every 6 h) */
   try { const { claim } = await import('./once.js'); if (await claim(env, 'meta:prepaid_cc', 6 * 3600)) console.log('prepaid custom conversion', JSON.stringify(await ACTIONS.ads_prepaid_setup(env))); } catch (e) { console.error('prepaid custom conversion', String(e.message || e)); }
-  /* 20 Dec 2026: Buy 1 Get 1 -> Buy 2 Get 1 in approved WhatsApp templates, once (owner said yes on 20 Dec) */
-  try { const { claim } = await import('./once.js'); if (await claim(env, 'wa:b2g1_templates', 30 * 86400)) console.log('b2g1 templates', JSON.stringify(await ACTIONS.wa_templates_b2g1(env))); } catch (e) { console.error('b2g1 templates', String(e.message || e)); }
   try { const { deliveredSweep } = await import('./meta.js'); const r = await deliveredSweep(env); if (r.sent || r.failed) out.delivered = r; } catch (e) { console.error('delivered event', e); }
   /* ShipPrime NDR auto re-open (lib/sp-ndr.js), before the slower jobs below; every real run is kept in settings
      'sp_ndr_last' (shown by sp_ndr_status) so a silent skip or error is visible */
