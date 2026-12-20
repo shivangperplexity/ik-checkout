@@ -3391,6 +3391,31 @@ const ACTIONS = {
     const { clearMetaCache } = await import('./whatsapp.js'); clearMetaCache();
     return { ok: true, edited: out };
   },
+  /** 20 Dec 2026: every live template that still names the old offer (abandoned-checkout *_offer rotation etc.):
+      same text with Buy 2 Get 1, edited in place so names and senders stay the same. */
+  async wa_templates_b2g1_all(env) {
+    const { templateDetails, editTemplate, accessibleAccounts } = await import('./wa-migrate.js');
+    const s = await getSettings(env, true); const waba = s.wa.waba_id || env.WA_WABA_ID;
+    const OLD = /Buy 1 Get 1|BUY 1 GET 1|B1G1/;
+    const fix = (t) => String(t).replace(/Buy 1 Get 1/g, 'Buy 2 Get 1').replace(/BUY 1 GET 1/g, 'BUY 2 GET 1').replace(/B1G1/g, 'B2G1');
+    const rows = (await templateDetails(env, waba, [])).filter((t) => t.status !== 'DELETED' && OLD.test(JSON.stringify(t.components || [])));
+    let appId = ''; try { appId = (await accessibleAccounts(env)).appId; } catch { /* image headers only */ }
+    const sampleImage = env.WA_HEADER_IMAGE || (await searchProducts(env, '').catch(() => [])).find((p) => p.image)?.image || '';
+    const out = [];
+    for (const t of rows.slice(0, 40)) {
+      const components = (t.components || []).map((c) => {
+        const x = { ...c }; if (x.text) x.text = fix(x.text);
+        if (x.type === 'HEADER' && x.format === 'IMAGE') delete x.example;
+        if (x.type === 'BUTTONS') x.buttons = (x.buttons || []).map((b) => ({ ...b, text: b.text ? fix(b.text) : b.text }));
+        return x;
+      });
+      try { const r = await editTemplate(env, { appId, id: t.id, tpl: { components }, sampleImage }); out.push({ name: t.name, ok: !!r.success }); }
+      catch (e) { out.push({ name: t.name, error: String(e.message || e).slice(0, 200) }); }
+    }
+    await putSetting(env, 'wa_b2g1_edit', { at: Math.floor(Date.now() / 1000), out });
+    const { clearMetaCache } = await import('./whatsapp.js'); clearMetaCache();
+    return { ok: true, found: rows.length, edited: out };
+  },
   async wa_copy_templates(env) {
     const { copyTemplates, accessibleAccounts } = await import('./wa-migrate.js');
     const s = await getSettings(env, true);
@@ -3505,7 +3530,7 @@ export async function handleLabel(req, env) {
 /* ---------------- cron: abandoned nudge + COD reminder ---------------- */
 export async function runAutomations(env) {
   /* 20 Dec 2026: Buy 1 Get 1 -> Buy 2 Get 1 in approved WhatsApp templates, once (owner said yes on 20 Dec); first so the 60 s limit never skips it */
-  try { const { claim } = await import('./once.js'); if (await claim(env, 'wa:b2g1_templates', 30 * 86400)) console.log('b2g1 templates', JSON.stringify(await ACTIONS.wa_templates_b2g1(env))); } catch (e) { console.error('b2g1 templates', String(e.message || e)); }
+  try { const { claim } = await import('./once.js'); if (await claim(env, 'wa:b2g1_templates_all', 30 * 86400)) console.log('b2g1 templates', JSON.stringify(await ACTIONS.wa_templates_b2g1_all(env))); } catch (e) { console.error('b2g1 templates', String(e.message || e)); }
   const out = { nudged: 0, reminded: 0 };
   const t = now();
   const istMin = (() => { const d = new Date((t + 19800) * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
