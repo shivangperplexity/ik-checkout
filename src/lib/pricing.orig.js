@@ -1,5 +1,5 @@
 // All money is integer paise. Rules copied from the live theme (ikl-bogo-cart.liquid) and RabbitPay setup:
-//  - Buy 1 Get 1 Free: cheapest floor(n/2) tattoo units are free
+//  - Buy 2 Get 1 Free (Dec 2026, was Buy 1 Get 1): cheapest floor(n/3) tattoo units are free
 //  - Shipping: Rs 60 when the post-B1G1 subtotal is under Rs 499, else free
 //  - Prepaid: 10% off the post-B1G1 subtotal
 //  - COD: flat Rs 60 handling fee
@@ -30,7 +30,7 @@ export function priceCart(lines, method, cfg = {}) {
     if (c.tattooTypes.includes(l.productType)) for (let i = 0; i < l.qty; i++) units.push(l.unit);
   }
   units.sort((a, b) => a - b);
-  const freeUnits = Math.floor(units.length / 2);
+  const freeUnits = Math.floor(units.length / 3);
   const bogo = units.slice(0, freeUnits).reduce((s, v) => s + v, 0);
   const afterBogo = subtotal - bogo - upsell;
   /* prepaid: the % off, or a flat amount when that is more (Pricing v2: "₹50 off, or 10% if more") */

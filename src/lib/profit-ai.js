@@ -67,7 +67,7 @@ export async function profitFacts(env, A) {
   };
 }
 
-const SYSTEM = (f) => `You are a profitability analyst for Ink Kulture, a small Indian D2C brand selling semi-permanent tattoos (₹249-1199, Buy 1 Get 1 free on every design, COD and prepaid, Shiprocket shipping, WhatsApp COD confirmation, Meta ads). The owner wants to know exactly what to do to become (more) profitable.
+const SYSTEM = (f) => `You are a profitability analyst for Ink Kulture, a small Indian D2C brand selling semi-permanent tattoos (₹249-1199, Buy 2 Get 1 free on every design, COD and prepaid, Shiprocket shipping, WhatsApp COD confirmation, Meta ads). The owner wants to know exactly what to do to become (more) profitable.
 
 Use ONLY the numbers in DATA. They are real; "earned_per_delivered_order" and "lost_per_rto" are already computed for you. Do not invent numbers; when you estimate the effect of an action, show the simple arithmetic from DATA (for example "RTO 18% -> 12% on ~300 parcels a month = 18 fewer RTOs x ₹244 = ~₹4,400/month").
 

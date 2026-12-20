@@ -21,7 +21,7 @@ export const BODY = [
   '',
   '🎁 Aapke Ink Kulture account mein ₹50 credit add ho gaya hai!',
   '',
-  'Aapka cart abhi bhi wait kar raha hai. Online payment karoge toh ₹50 OFF apne aap lag jayega, saath mein Buy 1 Get 1 FREE bhi.',
+  'Aapka cart abhi bhi wait kar raha hai. Online payment karoge toh ₹50 OFF apne aap lag jayega, saath mein Buy 2 Get 1 FREE bhi.',
   '',
   '⏳ Credit valid till {{2}}',
   '',
