@@ -79,7 +79,7 @@ export async function copyTemplates(env, { from, to, appId, fallbackImage, max =
 
 /** Full content of templates in one account (for writing new ones in the same format). */
 export async function templateDetails(env, waba, names = []) {
-  const rows = (await g(env, `${waba}/message_templates?fields=name,language,category,status,rejected_reason,parameter_format,components&limit=200`)).data || [];
+  const rows = (await g(env, `${waba}/message_templates?fields=id,name,language,category,status,rejected_reason,parameter_format,components&limit=200`)).data || [];
   return rows.filter((t) => !names.length || names.includes(t.name));
 }
 
@@ -99,4 +99,16 @@ export async function createTemplate(env, { waba, appId, tpl, sampleImage }) {
   if (tpl.parameter_format) body.parameter_format = tpl.parameter_format;
   if (tpl.allow_category_change) body.allow_category_change = true;
   return g(env, `${waba}/message_templates`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+/** Edit an approved template in place (same name, goes back to Meta review). Meta allows this once a day per
+    template and 10 times a month. Same component handling as createTemplate. */
+export async function editTemplate(env, { appId, id, tpl, sampleImage }) {
+  const components = [];
+  for (const c of tpl.components || []) {
+    const x = { ...c };
+    if (x.type === 'HEADER' && x.format === 'IMAGE') x.example = { header_handle: [await imageHandle(env, appId, sampleImage)] };
+    components.push(x);
+  }
+  return g(env, String(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ components }) });
 }

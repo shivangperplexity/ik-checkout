@@ -3371,6 +3371,26 @@ const ACTIONS = {
     }
     return { created: out };
   },
+  /** 20 Dec 2026 (owner: offer is now Buy 2 Get 1): resubmit the approved templates whose text names the offer. */
+  async wa_templates_b2g1(env) {
+    const N = await import('./notify-templates.js'); const R = await import('./referral.js');
+    const { templateDetails, editTemplate, accessibleAccounts } = await import('./wa-migrate.js');
+    const s = await getSettings(env, true); const waba = s.wa.waba_id || env.WA_WABA_ID;
+    const want = [N.ABANDON_EX_M, N.ABANDON_EX_F, N.ABANDON_EX_N, ...R.referralTemplates().filter((t) => t.name === R.DLV_TEMPLATE)];
+    const have = await templateDetails(env, waba, want.map((t) => t.name));
+    let appId = ''; try { appId = (await accessibleAccounts(env)).appId; } catch { /* image headers only */ }
+    const sampleImage = env.WA_HEADER_IMAGE || (await searchProducts(env, '').catch(() => [])).find((p) => p.image)?.image || '';
+    const out = [];
+    for (const tpl of want) {
+      const cur = have.find((t) => t.name === tpl.name);
+      if (!cur) { out.push({ name: tpl.name, status: 'NOT FOUND' }); continue; }
+      if (!JSON.stringify(cur.components || []).includes('Buy 1 Get 1')) { out.push({ name: tpl.name, status: cur.status, skipped: 'already updated' }); continue; }
+      try { const r = await editTemplate(env, { appId, id: cur.id, tpl, sampleImage }); out.push({ name: tpl.name, ok: !!r.success, status: 'IN REVIEW' }); }
+      catch (e) { out.push({ name: tpl.name, status: 'FAILED', error: String(e.message || e).slice(0, 300) }); }
+    }
+    const { clearMetaCache } = await import('./whatsapp.js'); clearMetaCache();
+    return { ok: true, edited: out };
+  },
   async wa_copy_templates(env) {
     const { copyTemplates, accessibleAccounts } = await import('./wa-migrate.js');
     const s = await getSettings(env, true);
@@ -3527,6 +3547,8 @@ export async function runAutomations(env) {
   try { const { prepaidSweep } = await import('./meta.js'); const r = await prepaidSweep(env); if (r.sent || r.failed) out.prepaidPurchase = r; } catch (e) { console.error('prepaid purchase', e); }
   /* 11 Dec 2026 (owner: prepaid-optimised ads): make sure the PrepaidPurchase custom conversion exists (checked every 6 h) */
   try { const { claim } = await import('./once.js'); if (await claim(env, 'meta:prepaid_cc', 6 * 3600)) console.log('prepaid custom conversion', JSON.stringify(await ACTIONS.ads_prepaid_setup(env))); } catch (e) { console.error('prepaid custom conversion', String(e.message || e)); }
+  /* 20 Dec 2026: Buy 1 Get 1 -> Buy 2 Get 1 in approved WhatsApp templates, once (owner said yes on 20 Dec) */
+  try { const { claim } = await import('./once.js'); if (await claim(env, 'wa:b2g1_templates', 30 * 86400)) console.log('b2g1 templates', JSON.stringify(await ACTIONS.wa_templates_b2g1(env))); } catch (e) { console.error('b2g1 templates', String(e.message || e)); }
   try { const { deliveredSweep } = await import('./meta.js'); const r = await deliveredSweep(env); if (r.sent || r.failed) out.delivered = r; } catch (e) { console.error('delivered event', e); }
   /* ShipPrime NDR auto re-open (lib/sp-ndr.js), before the slower jobs below; every real run is kept in settings
      'sp_ndr_last' (shown by sp_ndr_status) so a silent skip or error is visible */

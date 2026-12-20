@@ -329,7 +329,7 @@ export function referralTemplates() {
       ] },
     { name: DLV_TEMPLATE, language: 'en', category: 'UTILITY', allow_category_change: true,
       components: [
-        { type: 'BODY', text: 'Hi {{1}}, thank you for your Ink Kulture order! 🖤\n\nAs a thank-you, ₹{{2}} store credit has been added to this number. It is valid till {{3}} and is applied automatically on your next order when you pay online at inkkulture.in.\n\nNew designs are up: Buy 1 Get 1 Free on everything.',
+        { type: 'BODY', text: 'Hi {{1}}, thank you for your Ink Kulture order! 🖤\n\nAs a thank-you, ₹{{2}} store credit has been added to this number. It is valid till {{3}} and is applied automatically on your next order when you pay online at inkkulture.in.\n\nNew designs are up: Buy 2 Get 1 Free on everything.',
           example: { body_text: [['Riya', '50', '2 Jan 2027']] } },
       ] },
   ];
