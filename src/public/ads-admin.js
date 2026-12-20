@@ -21,13 +21,13 @@
 
   function load(main) {
     if (!$('#ads-css')) { var st = document.createElement('style'); st.id = 'ads-css'; st.textContent = CSS; document.head.appendChild(st); }
-    main.innerHTML = '<div class="ads-c ads-up" id="ads-up"></div><div class="ads-h" style="margin:0 0 10px"><b>Campaigns</b><select id="ads-pr">' + PRESETS.map(function (p) { return '<option value="' + p[0] + '"' + (p[0] === P.preset ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select></div><div id="ads-tree"><p class="mut">Loading…</p></div>';
+    main.innerHTML = '<div class="ads-c ads-up" id="ads-pp"></div><div class="ads-c ads-up" id="ads-up"></div><div class="ads-h" style="margin:0 0 10px"><b>Campaigns</b><select id="ads-pr">' + PRESETS.map(function (p) { return '<option value="' + p[0] + '"' + (p[0] === P.preset ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select></div><div id="ads-tree"><p class="mut">Loading…</p></div>';
     $('#ads-pr').onchange = function () { P.preset = this.value; tree(); };
     upForm(); tree();
   }
   function tree() {
     var box = $('#ads-tree'); if (!box) return;
-    rpc('ads_tree', { preset: P.preset }).then(function (r) { P.tree = r; paintTree(); upSets(); }).catch(function (e) { box.innerHTML = '<p class="mut">' + esc(e.message) + '</p>'; });
+    rpc('ads_tree', { preset: P.preset }).then(function (r) { P.tree = r; paintTree(); upSets(); ppForm(); }).catch(function (e) { box.innerHTML = '<p class="mut">' + esc(e.message) + '</p>'; });
   }
   function paintTree() {
     var box = $('#ads-tree'); if (!box || !P.tree) return;
@@ -50,6 +50,25 @@
       b.disabled = true;
       rpc('ads_ad_status', { id: b.dataset.st || b.dataset.del, status: b.dataset.del ? 'DELETED' : b.dataset.to })
         .then(function () { toast(b.dataset.del ? 'Ad deleted' : 'Done'); tree(); }).catch(function (e) { b.disabled = false; toast(e.message); });
+    };
+  }
+
+  /* ---- Dec 2026: prepaid campaign (optimised for PrepaidPurchase, targeting + live ads copied from an ad set) ---- */
+  function ppForm() {
+    var u = $('#ads-pp'); if (!u || !P.tree || u.dataset.done) return; u.dataset.done = 1;
+    var opts = [];
+    P.tree.campaigns.forEach(function (c) { c.sets.forEach(function (s) { if (s.eff === 'ACTIVE') opts.push('<option value="' + s.id + '">' + esc(c.name + ' › ' + s.name) + '</option>'); }); });
+    u.innerHTML = '<div class="ads-h"><b>New prepaid campaign</b></div><div class="ads-m">Optimised for prepaid orders (PrepaidPurchase). Targeting and the running ads are copied from the ad set you pick.</div>' +
+      '<label>Copy from</label><select id="pp-from">' + (opts.join('') || '<option value="">No active ad set</option>') + '</select>' +
+      '<label>Daily budget (₹)</label><input id="pp-daily" type="number" min="100" value="2000">' +
+      '<label><input type="checkbox" id="pp-pause" checked> Pause the campaign I copy from</label>' +
+      '<label>Start as</label><select id="pp-on"><option value="ACTIVE">Active now</option><option value="PAUSED">Paused</option></select>' +
+      '<div class="ads-m" id="pp-msg"></div><button class="ads-go" id="pp-go">Create prepaid campaign</button>';
+    $('#pp-go').onclick = function () {
+      var b = this; b.disabled = true; $('#pp-msg').textContent = 'Creating…';
+      rpc('ads_prepaid_campaign', { from_adset: $('#pp-from').value, daily: +$('#pp-daily').value, pause_campaign: $('#pp-pause').checked, status: $('#pp-on').value })
+        .then(function (r) { $('#pp-msg').textContent = r.name + ': ' + r.status + ', ₹' + r.daily + '/day, ' + r.ads.length + ' ads, optimised for ' + r.optimised_for + (r.paused_source ? '; old campaign paused' : ''); toast('Prepaid campaign created'); tree(); })
+        .catch(function (e) { b.disabled = false; $('#pp-msg').textContent = e.message; });
     };
   }
 

@@ -281,3 +281,39 @@ export async function suggestions(env) {
   }
   return { target: c.target, max_daily: c.maxDaily, max_total: c.maxTotal, actions: out };
 }
+
+/** Dec 2026: new campaign optimised for prepaid orders (the PrepaidPurchase custom conversion, sent by meta.js
+    prepaidSweep). Targeting and the running ads are copied from an existing ad set; one ABO ad set with its own budget.
+    { from_adset, daily (rupees), status ACTIVE|PAUSED, cc_id, pause_campaign, name }. Budget caps from Settings apply. */
+export async function prepaidCampaign(env, b = {}) {
+  const c = adsCfg(env);
+  const from = String(b.from_adset || ''); if (!/^\d{6,25}$/.test(from)) throw new Error('choose the ad set to copy');
+  const daily = Math.round(Number(b.daily)); if (!(daily >= 100)) throw new Error('daily budget must be at least ₹100');
+  if (daily > c.maxDaily) throw new Error(`₹${daily}/day is above the cap of ₹${c.maxDaily}/day (Settings → Meta)`);
+  const on = String(b.status || 'PAUSED').toUpperCase() === 'ACTIVE';
+  const src = await graph(env, 'GET', from, { fields: 'name,campaign_id,targeting,promoted_object,attribution_spec' });
+  const pixel = src.promoted_object?.pixel_id; if (!pixel) throw new Error('the source ad set has no pixel');
+  const cc = String(b.cc_id || ''); if (!/^\d{6,25}$/.test(cc)) throw new Error('PrepaidPurchase custom conversion missing');
+  if (b.pause_campaign && src.campaign_id) await graph(env, 'POST', src.campaign_id, { status: 'PAUSED' });
+  if (on) {
+    const others = (await activeBudgets(env)).reduce((t, x) => t + x.daily, 0);
+    if (others + daily > c.maxTotal) throw new Error(`Total would be ₹${others + daily}/day; the account limit is ₹${c.maxTotal}/day`);
+  }
+  const day = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(5, 10);
+  const name = String(b.name || `Prepaid - India broad (${day})`).slice(0, 200);
+  const camp = await graph(env, 'POST', `${c.account}/campaigns`, { name, objective: 'OUTCOME_SALES', buying_type: 'AUCTION', special_ad_categories: [], is_adset_budget_sharing_enabled: false, status: 'PAUSED' });
+  const base = { name: name + ' - ad set', campaign_id: camp.id, daily_budget: daily * 100, billing_event: 'IMPRESSIONS', optimization_goal: 'OFFSITE_CONVERSIONS',
+    bid_strategy: 'LOWEST_COST_WITHOUT_CAP', targeting: src.targeting, status: 'ACTIVE' };
+  if (src.attribution_spec) base.attribution_spec = src.attribution_spec;
+  let set, used = 'custom_conversion';
+  try { set = await graph(env, 'POST', `${c.account}/adsets`, { ...base, promoted_object: { pixel_id: pixel, custom_event_type: 'PURCHASE', custom_conversion_id: cc } }); }
+  catch (e) { used = 'custom_event'; set = await graph(env, 'POST', `${c.account}/adsets`, { ...base, promoted_object: { pixel_id: pixel, custom_event_type: 'OTHER', custom_event_str: 'PrepaidPurchase' } }); }
+  const ads = (await all(env, `${from}/ads`, { fields: 'id,name,effective_status,creative{id}' })).filter((a) => a.effective_status === 'ACTIVE' && a.creative?.id);
+  const made = [];
+  for (const a of ads) {
+    const r = await graph(env, 'POST', `${c.account}/ads`, { name: String(a.name).replace(/ - clone$/, '') + ' - prepaid', adset_id: set.id, creative: { creative_id: a.creative.id }, status: 'ACTIVE' });
+    made.push({ id: r.id, name: a.name });
+  }
+  if (on && made.length) await graph(env, 'POST', camp.id, { status: 'ACTIVE' });
+  return { campaign_id: camp.id, adset_id: set.id, name, daily, optimised_for: used, ads: made, status: on && made.length ? 'ACTIVE' : 'PAUSED', paused_source: !!b.pause_campaign };
+}

@@ -2995,6 +2995,11 @@ const ACTIONS = {
   },
   /** PrepaidPurchase custom conversion in Meta (built on the PrepaidPurchase server event, lib/meta.js prepaidSweep)
       so an ad set can optimise for buyers who pay up front. Idempotent. */
+  async ads_prepaid_campaign(env, b) {
+    const A = await import('./meta-ads.js'); const f = await withSettingsFresh(env);
+    const cc = await ACTIONS.ads_prepaid_setup(env);
+    return { ok: true, ...(await A.prepaidCampaign(f, { ...b, cc_id: cc.id })) };
+  },
   async ads_prepaid_setup(env) {
     const A = await import('./meta-ads.js'); const { metaCfg } = await import('./meta.js'); const f = await withSettingsFresh(env); const c = A.adsCfg(f); const m = metaCfg(f);
     const list = await A.all(f, `${c.account}/customconversions`, { fields: 'id,name,rule' }, 200);
