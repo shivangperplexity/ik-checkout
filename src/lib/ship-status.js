@@ -97,6 +97,29 @@ export async function refreshShipment(env, rec, raw = null, options = {}) {
 }
 
 /** Cron: refresh live parcels not checked for a while; pickup-stage ones more often. */
+/**
+ * 20 Dec 2026 (owner): "Sync all" on its own, every minute (cron-q). Only live parcels (pickup pending / failed, in
+ * transit, out for delivery, NDR); delivered, RTO, lost and cancelled are final and skipped (the 5-minute cron still
+ * follows RTOs home). The ones checked longest ago go first, a batch per minute, so every live parcel is re-read every
+ * few minutes without flooding the courier APIs.
+ */
+export async function syncLive(env, { max = 40 } = {}) {
+  const t = now();
+  const rows = (await env.DB.prepare(`SELECT * FROM shipments WHERE awb IS NOT NULL AND awb<>'' AND COALESCE(status,'')<>'cancelled'
+      AND COALESCE(stage,'pickup_pending') IN ('pickup_pending','pickup_failed','transit','ofd','ndr') AND NOT COALESCE(rto,false)
+      AND created_at > ? AND COALESCE(tracked_at,0) < ?
+      ORDER BY COALESCE(tracked_at,0) LIMIT ${Math.max(1, Math.min(60, max))}`).bind(t - 45 * 86400, t - 120).all()).results || [];
+  let n = 0, cursor = 0;
+  const started = Date.now();
+  await Promise.all(Array.from({ length: Math.min(6, rows.length) }, async () => {
+    while (cursor < rows.length && Date.now() - started < 40000) {
+      const r = rows[cursor++];
+      try { await refreshShipment(env, r); n++; } catch (e) { console.error('sync', r.order_id, e.message); }
+    }
+  }));
+  return { synced: n, due: rows.length };
+}
+
 export async function refreshDue(env, { max = 25 } = {}) {
   const t = now();
   const rows = (await env.DB.prepare(`SELECT * FROM shipments WHERE awb IS NOT NULL AND awb<>'' AND COALESCE(status,'')<>'cancelled'

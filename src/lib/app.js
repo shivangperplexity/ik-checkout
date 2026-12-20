@@ -704,7 +704,10 @@ export async function handle(req, env0, ctx) {
         return action('nudge')(await withSettings(e), { phone, avoid });
       }).catch((e) => ({ error: String(e.message || e) }));
       if (r.sent || r.error) console.log('nudge queue', JSON.stringify(r));
-      return json({ ok: true, ...r, promo: await pr });
+      /* 20 Dec 2026 (owner): Shipments "Sync all" every minute, live parcels only (lib/ship-status.js syncLive) */
+      let sync = null;
+      try { const { withSettings } = await import('./settings.js'); const S = await import('./ship-status.js'); sync = await S.syncLive(await withSettings(env)); } catch (e) { sync = { error: String(e.message || e) }; console.error('syncLive', e.message); }
+      return json({ ok: true, ...r, promo: await pr, sync });
     }
 
     if (path.startsWith('/api/')) {
