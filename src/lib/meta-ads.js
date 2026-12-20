@@ -308,7 +308,7 @@ export async function prepaidCampaign(env, b = {}) {
   let set, used = 'custom_conversion';
   try { set = await graph(env, 'POST', `${c.account}/adsets`, { ...base, promoted_object: { pixel_id: pixel, custom_event_type: 'PURCHASE', custom_conversion_id: cc } }); }
   catch (e) { used = 'custom_event'; set = await graph(env, 'POST', `${c.account}/adsets`, { ...base, promoted_object: { pixel_id: pixel, custom_event_type: 'OTHER', custom_event_str: 'PrepaidPurchase' } }); }
-  const ads = (await all(env, `${from}/ads`, { fields: 'id,name,effective_status,creative{id}' })).filter((a) => a.effective_status === 'ACTIVE' && a.creative?.id);
+  const ads = (await all(env, `${from}/ads`, { fields: 'id,name,status,creative{id}' })).filter((a) => a.status === 'ACTIVE' && a.creative?.id);
   const made = [];
   for (const a of ads) {
     const r = await graph(env, 'POST', `${c.account}/ads`, { name: String(a.name).replace(/ - clone$/, '') + ' - prepaid', adset_id: set.id, creative: { creative_id: a.creative.id }, status: 'ACTIVE' });
