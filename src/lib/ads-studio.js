@@ -140,7 +140,7 @@ export async function createVideoAd(env, { adset_id, video_id, cover, name, temp
   if (!t.page_id) throw new Error('No Facebook Page found for the ad');
   const pic = cover || (await videoInfo(env, { video_id })).cover;
   if (!pic) throw new Error('Meta is still processing the video (no cover yet). Try again in a minute.');
-  const video_data = { video_id: String(video_id), image_url: pic, message: String(message || t.message || 'Semi-permanent tattoos that last up to 2 weeks. Buy 2 Get 1 Free. Shop now on inkkulture.in'), call_to_action: { type: t.cta || 'SHOP_NOW', value: { link: t.link } } };
+  const video_data = { video_id: String(video_id), image_url: pic, message: String(message || t.message || 'Semi-permanent tattoos that last up to 2 weeks. Buy 1 Get 1 Free. Shop now on inkkulture.in'), call_to_action: { type: t.cta || 'SHOP_NOW', value: { link: t.link } } };
   const ttl = String(title || t.title || ''); if (ttl) video_data.title = ttl;
   const spec = { page_id: t.page_id, video_data }; if (t.ig_id) spec.instagram_user_id = t.ig_id;
   const nm = String(name || 'Reel ' + new Date(Date.now() + 19800e3).toISOString().slice(0, 16).replace('T', ' ')).slice(0, 100);

@@ -91,7 +91,7 @@ test('live reply: the prompt has knowledge + orders, the reply goes out and is l
     const id = w.inbound('9999999999', 'where is my order?');
     assert.equal(await aiReply(w.env, '9999999999', 'where is my order?', { msgId: id }), 'replied');
     const req = w.api[0];
-    assert.match(req.messages[0].content, /Buy 2 Get 1 Free/); assert.match(req.messages[0].content, /Order #1601/);
+    assert.match(req.messages[0].content, /Buy 1 Get 1 Free/); assert.match(req.messages[0].content, /Order #1601/);
     assert.deepEqual(req.messages.slice(1), [{ role: 'user', content: 'where is my order?' }], 'the message once, not twice');
     assert.equal(w.sent[0].text.body, 'It lasts up to 2 weeks.');
     assert.ok(w.msgs.some((m) => m.trigger === 'ai' && m.status === 'accepted'));

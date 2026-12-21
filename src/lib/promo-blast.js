@@ -1,5 +1,5 @@
 /**
- * Promo blast (10 Dec 2026, owner): one WhatsApp offer (what the tattoos are + Buy 2 Get 1 + online-payment discount,
+ * Promo blast (10 Dec 2026, owner): one WhatsApp offer (what the tattoos are + Buy 1 Get 1 + online-payment discount,
  * "Shop designs" button to the collection page) to every number that never ordered, even if it got abandoned-cart
  * messages before. Sent through the spaced queue (lib/nudge-queue.js, lane 'promo'): one every ~5 min with jitter,
  * 9 am - 10 pm, abandoned-cart nudges go first. Items wait (not lost) until at least one ik_promo_v*_p is approved.

@@ -3396,8 +3396,10 @@ const ACTIONS = {
   async wa_templates_b2g1_all(env, b = {}) {
     const { templateDetails, editTemplate, accessibleAccounts } = await import('./wa-migrate.js');
     const s = await getSettings(env, true); const waba = s.wa.waba_id || env.WA_WABA_ID;
-    const OLD = /Buy 1 Get 1|BUY 1 GET 1|B1G1/;
-    const fix = (t) => String(t).replace(/Buy 1 Get 1/g, 'Buy 2 Get 1').replace(/BUY 1 GET 1/g, 'BUY 2 GET 1').replace(/B1G1/g, 'B2G1');
+    /* b.to 'b1g1' (21 Dec 2026, owner brought Buy 1 Get 1 back) reverses the swap */
+    const back = b.to === 'b1g1', [fa, fb, ta, tb] = back ? ['2', 'B2G1', '1', 'B1G1'] : ['1', 'B1G1', '2', 'B2G1'];
+    const OLD = new RegExp(`Buy ${fa} Get 1|BUY ${fa} GET 1|${fb}`);
+    const fix = (t) => String(t).replace(new RegExp(`Buy ${fa} Get 1`, 'g'), `Buy ${ta} Get 1`).replace(new RegExp(`BUY ${fa} GET 1`, 'g'), `BUY ${ta} GET 1`).replace(new RegExp(fb, 'g'), tb);
     const rows = (await templateDetails(env, waba, [])).filter((t) => t.status !== 'DELETED' && OLD.test(JSON.stringify(t.components || [])));
     let appId = ''; try { appId = (await accessibleAccounts(env)).appId; } catch { /* image headers only */ }
     const sampleImage = env.WA_HEADER_IMAGE || (await searchProducts(env, '').catch(() => [])).find((p) => p.image)?.image || '';
@@ -3528,8 +3530,6 @@ export async function handleLabel(req, env) {
 
 /* ---------------- cron: abandoned nudge + COD reminder ---------------- */
 export async function runAutomations(env) {
-  /* 20 Dec 2026: Buy 1 Get 1 -> Buy 2 Get 1 in approved WhatsApp templates, once (owner said yes on 20 Dec); first so the 60 s limit never skips it */
-  try { const { claim } = await import('./once.js'); if (!env.SETTINGS?.wa_b2g1_done && await claim(env, 'wa:b2g1_tpl_batch', 240)) { const r = await ACTIONS.wa_templates_b2g1_all(env, { limit: 4 }); console.log('b2g1 templates left', r.found); if (!r.found) await putSetting(env, 'wa_b2g1_done', 1); } } catch (e) { console.error('b2g1 templates', String(e.message || e)); }
   const out = { nudged: 0, reminded: 0 };
   const t = now();
   const istMin = (() => { const d = new Date((t + 19800) * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();

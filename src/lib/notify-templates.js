@@ -106,7 +106,7 @@ export const PACK_DONE_V1 = {
 /* Abandoned checkout, Nov 2026 (owner's copy idea): the ex joke, worded by the shopper's likely gender (lib/gender.js),
    neutral when the name does not tell. Positional like the other checkout_reminder_* templates: {{1}} name,
    {{2}} items, {{3}} cart link; photo header of the design in the cart. */
-const EX_TAIL = '\n\nOrder yahan complete karo: {{3}}\n\n🎁 Buy 2 Get 1 FREE + online payment pe extra discount.\n\nCash on Delivery bhi available.';
+const EX_TAIL = '\n\nOrder yahan complete karo: {{3}}\n\n🎁 Buy 1 Get 1 FREE + online payment pe extra discount.\n\nCash on Delivery bhi available.';
 const exTpl = (name, middle) => ({
   name, language: 'en', category: 'MARKETING',
   components: [

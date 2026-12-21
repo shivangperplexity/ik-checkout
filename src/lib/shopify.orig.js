@@ -113,7 +113,7 @@ export async function createDraft(env, { lines, price, method, buyer, tags, attr
     phone: '+91' + buyer.phone,
   };
   const discount = price.bogo + price.prepaid + (price.upsell || 0) + (price.ref || 0) + (price.credit || 0);
-  const title = [price.bogo ? 'Buy 2 Get 1 Free' : '', price.upsell ? 'Add-on offer' : '', price.prepaid ? 'Prepaid discount' : '', price.ref ? 'Referral ₹' + price.ref / 100 : '', price.credit ? 'Store credit ₹' + price.credit / 100 : ''].filter(Boolean).join(' + ');
+  const title = [price.bogo ? 'Buy 1 Get 1 Free' : '', price.upsell ? 'Add-on offer' : '', price.prepaid ? 'Prepaid discount' : '', price.ref ? 'Referral ₹' + price.ref / 100 : '', price.credit ? 'Store credit ₹' + price.credit / 100 : ''].filter(Boolean).join(' + ');
   const input = {
     lineItems: lines.map((l) => ({ variantId: l.variantId, quantity: l.qty })),
     shippingAddress: addr,
