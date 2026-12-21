@@ -3530,6 +3530,8 @@ export async function handleLabel(req, env) {
 
 /* ---------------- cron: abandoned nudge + COD reminder ---------------- */
 export async function runAutomations(env) {
+  /* 21 Dec 2026: WhatsApp templates back to Buy 1 Get 1 (owner said "Publish + send" on 21 Dec), 4 per run until none says Buy 2 Get 1 */
+  try { const { claim } = await import('./once.js'); if (!env.SETTINGS?.wa_b1g1_back_done && await claim(env, 'wa:b1g1_back_batch', 240)) { const r = await ACTIONS.wa_templates_b2g1_all(env, { limit: 4, to: 'b1g1' }); console.log('b1g1 templates left', r.found); if (!r.found) await putSetting(env, 'wa_b1g1_back_done', 1); } } catch (e) { console.error('b1g1 templates', String(e.message || e)); }
   const out = { nudged: 0, reminded: 0 };
   const t = now();
   const istMin = (() => { const d = new Date((t + 19800) * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
