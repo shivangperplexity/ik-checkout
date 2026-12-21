@@ -3404,7 +3404,10 @@ const ACTIONS = {
     let appId = ''; try { appId = (await accessibleAccounts(env)).appId; } catch { /* image headers only */ }
     const sampleImage = env.WA_HEADER_IMAGE || (await searchProducts(env, '').catch(() => [])).find((p) => p.image)?.image || '';
     const out = [];
-    for (const t of rows.slice(0, Number(b.limit) || 4)) {
+    /* Meta lets an active template be edited once per 24 h: park a template that says so for 3 h so the batch moves on */
+    const wait = { ...(s.wa_tpl_wait || env.SETTINGS?.wa_tpl_wait || {}) }, nowS = Math.floor(Date.now() / 1000);
+    const todo = rows.filter((t) => !(wait[t.name] > nowS));
+    for (const t of todo.slice(0, Number(b.limit) || 4)) {
       const components = (t.components || []).map((c) => {
         const x = { ...c }; if (x.text) x.text = fix(x.text);
         if (x.type === 'HEADER' && x.format === 'IMAGE') delete x.example;
@@ -3412,8 +3415,9 @@ const ACTIONS = {
         return x;
       });
       try { const r = await editTemplate(env, { appId, id: t.id, tpl: { components }, sampleImage }); out.push({ name: t.name, ok: !!r.success }); console.log('b2g1 template edited', t.name, !!r.success); }
-      catch (e) { out.push({ name: t.name, error: String(e.message || e).slice(0, 200) }); console.log('b2g1 template failed', t.name, String(e.message || e).slice(0, 200)); }
+      catch (e) { out.push({ name: t.name, error: String(e.message || e).slice(0, 200) }); console.log('b2g1 template failed', t.name, String(e.message || e).slice(0, 200)); wait[t.name] = nowS + 3 * 3600; }
     }
+    if (out.some((o) => o.error)) await putSetting(env, 'wa_tpl_wait', wait).catch(() => {});
     const { clearMetaCache } = await import('./whatsapp.js'); clearMetaCache();
     return { ok: true, found: rows.length, edited: out };
   },
