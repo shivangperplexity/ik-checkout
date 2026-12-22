@@ -777,6 +777,8 @@ export async function handle(req, env0, ctx) {
       /* the store pay page posts a form here when it has no direct link handling: 303 to the Razorpay Payment Link */
       else if (path === '/api/convert/go' && req.method === 'POST') { const { handleConvertGo } = await import('./wa-convert.js'); res = await handleConvertGo(req, env); }
       /* storefront: track page, tickets, delivery date, floating assistant (lib/site.js) */
+      /* wishlist reminder: WhatsApp code, date, the list behind the reminder button (lib/wishlist.js) */
+      else if (path.startsWith('/api/wish/')) { const { handleWish } = await import('./wishlist.js'); res = await handleWish(req, env); }
       else if (path.startsWith('/api/site/')) { const { handleSite } = await import('./site.js'); res = await handleSite(req, env); }
       else res = json({ error: 'not found' }, 404);
       Object.entries(cors).forEach(([k, v]) => res.headers.set(k, v));
