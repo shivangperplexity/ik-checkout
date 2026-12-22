@@ -235,4 +235,16 @@ export const SHIP_FAILED_V2 = {
   ],
 };
 
-export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3, ORDER_UPDATE_V1, CANCEL_CHECK_V1, PICK_DATE_V1, ORDER_CONFIRM_V4, ORDER_CONFIRM_FINAL_V1, ORDER_AUTOCANCEL_V1];
+/* Wishlist reminder (lib/wishlist.js): the date the shopper picked on the wishlist page, 10 am IST. */
+export const WISHLIST_REMINDER_V1 = {
+  name: 'ik_wishlist_reminder_v1', language: 'en', category: 'UTILITY', parameter_format: 'NAMED',
+  components: [
+    { type: 'HEADER', format: 'IMAGE' },
+    { type: 'BODY', text: 'Hi! Here is the reminder you set on Ink Kulture today 💜\n\nYour wishlist ({{count}}): {{designs}}\n\nBuy 1 Get 1 Free is on, so the lower-priced design of every two is free. Tap below to open your wishlist and add them to your cart.',
+      example: named([['count', '3 designs'], ['designs', 'Spider with Butterfly Wings, Lion, Clock & Roses, God\'s Plan']]) },
+    FOOT,
+    { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Open my wishlist', url: 'https://www.inkkulture.in/pages/wishlist?w={{1}}', example: ['https://www.inkkulture.in/pages/wishlist?w=ab12cd34ef'] }] },
+  ],
+};
+
+export const ALL = [ABANDON_EX_M, ABANDON_EX_F, ABANDON_EX_N, PACK_PENDING_V1, PACK_DONE_V1, COD_CONFIRM_V3, COD_PLACED_V1, SHIP_BOOKED_V1, COD_PLACED_V2, ADDRESS_FIX_V1, COD_CONFIRM_V4, COD_PLACED_V3, ORDER_PAID_V2, ADDRESS_ASK_V1, ADDRESS_ASK_V2, ORDER_CONFIRM_V1, DELIVERY_TOMORROW_V1, SHIP_FAILED_V2, ORDER_CONFIRM_V2, ORDER_CONFIRM_REMINDER_V1, ORDER_CONFIRM_V3, ORDER_UPDATE_V1, CANCEL_CHECK_V1, PICK_DATE_V1, ORDER_CONFIRM_V4, ORDER_CONFIRM_FINAL_V1, ORDER_AUTOCANCEL_V1, WISHLIST_REMINDER_V1];
