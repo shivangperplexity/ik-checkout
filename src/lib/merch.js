@@ -3,13 +3,14 @@
  *   - the products that earn the most (last 30 days: units x price, so the bigger designs that sell rank up) lead,
  *   - every 4th place goes to a design that has hardly sold, rotated daily, so the whole catalogue gets seen,
  *   - sold-out products go to the end.
+ * All Tattoos (big: true) leads with the dearer, bigger designs for a bigger order, with small ones in every row (bigFirst).
  * Applied to MANUAL-sorted collections (Home page, All Tattoos, Bestsellers keeps pure "earns the most" order).
  * The previous order is saved once per collection (settings 'merch_backup:<handle>') so it can be put back.
  */
 import { gql } from './shopify.orig.js';
 
 const now = () => Math.floor(Date.now() / 1000);
-export const TARGETS = [{ handle: 'frontpage', mix: true }, { handle: 'all-tattoos', mix: true }, { handle: 'bestsellers', mix: false }];
+export const TARGETS = [{ handle: 'frontpage', mix: true }, { handle: 'all-tattoos', mix: true, big: true }, { handle: 'bestsellers', mix: false }];
 
 /** Pure: the new order. products = [{ id, score, available }]; seed rotates the slow sellers. */
 export function arrange(products, { mix = true, every = 4, seed = 0 } = {}) {
@@ -28,6 +29,30 @@ export function arrange(products, { mix = true, every = 4, seed = 0 } = {}) {
     if (i >= top.length) while (j < slowRot.length) res.push(slowRot[j++]);
   }
   return [...res, ...out].map((p) => p.id);
+}
+
+/**
+ * Pure: bigger (dearer) designs up front, small ones in between so the page never looks expensive only.
+ *   - "big" = costs more than the middle price of the collection,
+ *   - first `lead` rows of 3 (phone): 2 big + 1 small, the small one in a different place each row; after that one and one,
+ *   - inside each group: best earners first, every 4th a slow seller; designs with fresh = true take every 2nd place first.
+ */
+export function bigFirst(products, { seed = 0, lead = 8 } = {}) {
+  const inStock = products.filter((p) => p.available !== false), out = products.filter((p) => p.available === false);
+  const prices = inStock.map((p) => Number(p.price) || 0).sort((a, b) => a - b), mid = prices[Math.floor((prices.length - 1) / 2)] || 0;
+  const order = (list) => {
+    const fresh = list.filter((p) => p.fresh).map((p) => p.id), rest = arrange(list.filter((p) => !p.fresh), { seed });
+    const res = [];
+    while (fresh.length || rest.length) { if (rest.length) res.push(rest.shift()); if (fresh.length) res.push(fresh.shift()); }
+    return res;
+  };
+  const big = order(inStock.filter((p) => (Number(p.price) || 0) > mid)), small = order(inStock.filter((p) => (Number(p.price) || 0) <= mid));
+  const res = [];
+  for (let i = 0; big.length && small.length; i++) {
+    const row = Math.floor(i / 3), wantSmall = row < lead ? i % 3 === 2 - (row % 3) : (i - lead * 3) % 2 === 1;
+    res.push((wantSmall ? small : big).shift());
+  }
+  return [...res, ...big, ...small, ...out.map((p) => p.id)];
 }
 
 /** Revenue per product over the last `days` days (₹), from Shopify orders. */
@@ -52,7 +77,7 @@ async function collectionProducts(env, handle) {
   const out = [];
   let after = null, col = null;
   for (let page = 0; page < 6; page++) {
-    const d = await gql(env, `query($h:String!,$a:String){ collectionByHandle(handle:$h){ id title sortOrder products(first:250, after:$a, sortKey:COLLECTION_DEFAULT){ pageInfo{hasNextPage endCursor} nodes{ id title totalInventory tracksInventory status } } } }`, { h: handle, a: after });
+    const d = await gql(env, `query($h:String!,$a:String){ collectionByHandle(handle:$h){ id title sortOrder products(first:250, after:$a, sortKey:COLLECTION_DEFAULT){ pageInfo{hasNextPage endCursor} nodes{ id title totalInventory tracksInventory status tags createdAt priceRangeV2{ minVariantPrice{ amount } } } } } }`, { h: handle, a: after });
     col = d.collectionByHandle;
     if (!col) return null;
     out.push(...col.products.nodes);
@@ -71,10 +96,13 @@ export async function merchandise(env, { apply = false } = {}) {
     const c = await collectionProducts(env, t.handle);
     if (!c) { out.push({ handle: t.handle, skipped: 'not found' }); continue; }
     if (c.sortOrder !== 'MANUAL') { out.push({ handle: t.handle, skipped: 'not manually sorted' }); continue; }
-    const list = c.products.filter((p) => p.status === 'ACTIVE').map((p) => ({ id: p.id, title: p.title, score: score[p.id] || 0, available: !(p.tracksInventory && p.totalInventory <= 0) }));
-    const order = arrange(list, { mix: t.mix, seed });
+    const list = c.products.filter((p) => p.status === 'ACTIVE').map((p) => ({ id: p.id, title: p.title, score: score[p.id] || 0, available: !(p.tracksInventory && p.totalInventory <= 0),
+      price: Number(p.priceRangeV2?.minVariantPrice?.amount || 0), fresh: (p.tags || []).includes('new-drop') && Date.now() - Date.parse(p.createdAt) < 30 * 86400000 }));
+    const order = t.big ? bigFirst(list, { seed }) : arrange(list, { mix: t.mix, seed });
     const current = c.products.map((p) => p.id);
-    const moves = order.map((id, i) => ({ id, newPosition: String(i) })).filter((m, i) => current[i] !== m.id);
+    /* moves run one after another, so everything from the first difference on is sent: skipping one in the middle shifts the rest */
+    const from = order.findIndex((id, i) => current[i] !== id);
+    const moves = from < 0 ? [] : order.map((id, i) => ({ id, newPosition: String(i) })).slice(from);
     const byId = Object.fromEntries(list.map((p) => [p.id, p]));
     const r = { handle: t.handle, title: c.title, products: list.length, sold: list.filter((p) => p.score > 0).length, moves: moves.length, first: order.slice(0, 12).map((id) => `${byId[id]?.title || id}${byId[id]?.score ? '' : ' (slow seller)'}`) };
     if (apply && moves.length) {
