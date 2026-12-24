@@ -129,3 +129,13 @@ export async function copyNamed(env, { from, to, names }) {
   }
   return { done };
 }
+
+/** Delete templates that Meta rejected (so the same name can be sent again). Anything not REJECTED is left alone. */
+export async function deleteRejected(env, { waba, names }) {
+  const rows = ((await g(env, `${waba}/message_templates?fields=id,name,status&limit=250`)).data || []).filter((t) => names.includes(t.name)), done = [];
+  for (const t of rows) {
+    if (t.status !== 'REJECTED') { done.push({ name: t.name, kept: t.status }); continue; }
+    try { await g(env, `${waba}/message_templates?hsm_id=${t.id}&name=${encodeURIComponent(t.name)}`, { method: 'DELETE' }); done.push({ name: t.name, deleted: true }); } catch (e) { done.push({ name: t.name, error: String(e.message).slice(0, 160) }); }
+  }
+  return { done };
+}

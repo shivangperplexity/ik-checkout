@@ -117,7 +117,8 @@ if (!globalThis.__ikInteraktPatched) {
           /* Only templates go through Interakt (they need Interakt's credit line). Replies inside the customer's 24h window
              (text, buttons, media) go straight to Meta: customers' messages reach us from Meta, not Interakt, so Interakt
              refuses them ("Customer has not messaged within last 24 hours"); service replies are free at Meta. */
-          if (ownSend(body)) {
+          /* Interakt off: every message (templates, replies in the 24 h window, buttons, photos) is ours, straight from Meta */
+          if (ownSend(body) || (OWN.id && !CFG.key && body?.messaging_product === 'whatsapp' && body.type)) {
             const res = await realFetch(input, { ...init, body: JSON.stringify({ ...body, messaging_account_id: OWN.id }) });
             if (res.ok || !CFG.key) return res;
             const why = (await res.clone().json().catch(() => ({}))).error?.message || res.status;   /* refused at once: nothing was sent, so Interakt may */

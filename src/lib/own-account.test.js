@@ -21,5 +21,7 @@ test('switched off: exactly as before', async () => {
 });
 test('Interakt gone: own account alone', async () => {
   I.configureInterakt({ wa: { transport: 'meta', own_account: '1102439876092212', own_ready: ['a'] } });
-  await send('a'); assert.equal(calls[0].b.messaging_account_id, '1102439876092212'); await send('b'); assert.match(calls[0].u, /graph/);
+  await send('a'); assert.equal(calls[0].b.messaging_account_id, '1102439876092212'); await send('b'); assert.match(calls[0].u, /graph/); assert.equal(calls[0].b.messaging_account_id, '1102439876092212');
+  await send('', 'text'); assert.match(calls[0].u, /graph/); assert.equal(calls[0].b.messaging_account_id, '1102439876092212');
+  calls.length = 0; await fetch(URL_, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: 'x' }) }); assert.equal(calls[0].b.messaging_account_id, undefined);
 });
