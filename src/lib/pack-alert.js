@@ -10,7 +10,7 @@
  * (or at once when the last one is packed), 9 am - 8 pm.
  *
  * Settings shipping.pack_alert = { on, to: [phones], packed_to: [phones], pickup: '12:30-18:00' }.
- * Templates: ik_pack_pending_v1, ik_pack_done_v1 (lib/notify-templates.js); triggers pack_pending / pack_done.
+ * Templates: ik_pack_pending_v2, ik_pack_done_v2 (lib/notify-templates.js); triggers pack_pending / pack_done.
  */
 const now = () => Math.floor(Date.now() / 1000);
 const IST = 19800;
