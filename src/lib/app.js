@@ -1,7 +1,7 @@
 import { corsHeaders, allowedOrigins, json, cleanPhone, stateCode } from './util.js';
 import { isCollab, COLLAB_TAG } from './collab.js';
 import { cameFromAd } from './attribution.js';
-import { loadLines, splitSoldOut, createDraft, completeDraft, addTags, removeTags, cancelOrder, createPartialOrder } from './shopify.js';
+import { loadLines, splitSoldOut, createDraft, completeDraft, addTags, removeTags, cancelOrder, createPartialOrder, ALT_PHONE_KEY } from './shopify.js';
 import { decide, quoteFlag, reasonText } from './partial-cod.js';
 import { priceCart, quoteBoth, rupees, pricingCfg } from './pricing.js';
 import { sendOtp, checkOtp, otpOn, otpStatus, otpDelivery, recentlyVerified, waDown } from './cod-otp.js';
@@ -150,13 +150,16 @@ function validateBuyer(b, env = {}) {
   /* Build 036 theme sends first_name / last_name (Shopify's field set) as well as the joined name. */
   let firstName = String(b.first_name || '').trim(), lastName = String(b.last_name || '').trim();
   if (!firstName) { const [f, ...rest] = name.split(' '); firstName = f; lastName = rest.join(' '); }
-  return { phone, firstName, lastName, pincode, address1, address2: String(b.address2 || '').trim().slice(0, 120), city, state, email: email || null,
+  /* Build 095: a second number for the delivery boy (optional); a wrong or repeated one is left out */
+  const alt = cleanPhone(b.alt_phone), altPhone = alt && alt !== phone ? alt : '';
+  return { phone, altPhone, firstName, lastName, pincode, address1, address2: String(b.address2 || '').trim().slice(0, 120), city, state, email: email || null,
     edd: String(b.edd || '').trim().slice(0, 40), newsOptIn: !!b.news };
 }
 
 async function handleOrder(req, env, ctx) {
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown';
-  if (!(await rateLimit(env, ip, 20))) return json({ ok: false, error: 'Too many attempts, please try again later' }, 429);
+  /* 60 an hour: many shoppers on one mobile network share an IP, and at 20 real buyers were turned away (25 people, Nov 2026) */
+  if (!(await rateLimit(env, ip, 60))) return json({ ok: false, error: 'Too many attempts, please try again later' }, 429);
   const b = await req.json();
   const method = b.method === 'prepaid' ? 'prepaid' : 'cod';
   const wantPartial = b.method === 'partial';
@@ -238,6 +241,9 @@ async function handleOrder(req, env, ctx) {
   /* Build 058: the code typed to claim store credit a moment ago is this number's proof; no second code for the order */
   const verified = otpOk || await recentlyVerified(env, buyer.phone).catch(() => false);
   if (method === 'cod' && !partial && !otpOk && verified) otpOk = true;
+  /* Build 095 (24 Dec 2026): Cash on delivery only with the WhatsApp code. The one way round it is the owner's own switch
+     (settings cod_otp.on = false, or wa_down while WhatsApp cannot send), so an outage is a decision, not a silent skip. */
+  if (method === 'cod' && !partial && !otpOk && otpOn(env)) return json({ ok: false, otp_required: true, error: 'Please enter the code we sent on WhatsApp to place a Cash on Delivery order, or pay online.' }, 403);
   const txnid = `IK${Date.now().toString(36)}${rand()}`.toUpperCase();
   const eventId = `ik_${txnid}`;
   const a = b.attribution || {};
@@ -257,6 +263,7 @@ async function handleOrder(req, env, ctx) {
     ...(partial ? [{ key: 'Advance paid online', value: '₹' + partial.advance / 100 }, { key: 'Collect on delivery', value: '₹' + (price.total - partial.advance) / 100 }, { key: 'Partial COD reason', value: partial.reasons.map(reasonText).join('; ').slice(0, 200) }] : []),
     ...(pp ? [{ key: 'Advance policy', value: 'Non-refundable if the buyer cancels or refuses the parcel (refunded if we cancel)' }] : []),
     ...(otpOk ? [{ key: 'COD verified', value: 'WhatsApp OTP at checkout' }] : []),
+    ...(buyer.altPhone ? [{ key: ALT_PHONE_KEY, value: buyer.altPhone }] : []),
     ...(price.ref ? [{ key: refBits.offer.kind === 'promo' ? 'Promo code' : refBits.offer.kind === 'creator' ? 'Creator code' : refBits.offer.kind === 'voucher' ? 'Creator voucher' : 'Referral code', value: `${refBits.offer.code} (₹${price.ref / 100} off)` }] : []),
     ...(!price.ref && a.ref ? [{ key: 'Code', value: String(a.ref).slice(0, 20) }] : []),
     ...(price.credit ? [{ key: 'Store credit used', value: '₹' + price.credit / 100 }] : []),
@@ -372,7 +379,9 @@ async function afterCod(env, req, row, order) {
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || null;
   const ua = req.headers.get('User-Agent');
   const results = await Promise.allSettled([
-    purchaseEvent(env, row, order.name, ip, ua),
+    /* Build 095: Meta gets a COD order only once it is a commitment (code at checkout, or an advance paid). Without the
+       code (OTP switched off) it waits for the WhatsApp Confirm: heldCodSweep in lib/meta.js sends it then. */
+    row.otp || row.advance || env.SETTINGS?.meta?.confirm_only === false ? purchaseEvent(env, row, order.name, ip, ua) : null,
     /* the order check with Confirm / Edit Address / Cancel (lib/wa-oc.js); the older message until Meta approves it */
     import('./wa-oc.js').then((m) => m.fireOrderConfirm(env, row.otp ? 'cod_placed' : 'cod_confirm', { to: row.buyer.phone, vars: { name: row.buyer.firstName, order: order.name, total: rupees(row.total), edd: row.edd || '4-7 days', address: [row.buyer.address1, row.buyer.address2, row.buyer.city, row.buyer.state, row.buyer.pincode].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + row.buyer.phone }, orderId: order.legacyResourceId, orderName: order.name })),
     markSessionOrdered(env, row.sid, order.name),
@@ -749,8 +758,21 @@ export async function handle(req, env0, ctx) {
         else {
           const b = await req.json().catch(() => ({}));
           const phone = cleanPhone(b.phone), code = normCode(b.ref);
-          const [o, credit, verified] = await Promise.all([code ? friendOffer(env, code, phone) : null, phone ? creditBalance(env, phone) : 0, phone ? recentlyVerified(env, phone) : false]);
-          res = json({ ok: true, ref: o?.ok ? o.amount : 0, ref_ok: !!o?.ok, name: o?.name || '', note: code && o && !o.ok ? o.why : '', credit, verified, otp: otpOn(env) });
+          const [o, credit, verified, known] = await Promise.all([code ? friendOffer(env, code, phone) : null, phone ? creditBalance(env, phone) : 0, phone ? recentlyVerified(env, phone) : false, phone ? import('./last-buyer.js').then((m) => m.knownBuyer(env, phone)) : null]);
+          res = json({ ok: true, ref: o?.ok ? o.amount : 0, ref_ok: !!o?.ok, name: o?.name || '', note: code && o && !o.ok ? o.why : '', credit, verified, known: !!known, otp: otpOn(env) });
+        }
+      }
+      /* Build 095: a returning shopper's last address, only with the right WhatsApp code (lib/last-buyer.js) */
+      else if (path === '/api/buyer/last' && req.method === 'POST') {
+        if (!(await rateLimit(env, 'buy:' + ((req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'x'), 30))) res = json({ ok: false, error: 'Too many attempts' }, 429);
+        else {
+          const b = await req.json().catch(() => ({})), phone = cleanPhone(b.phone);
+          if (!phone) res = json({ ok: false, error: 'Enter a valid 10-digit mobile number' });
+          else {
+            const v = await checkOtp(env, phone, String(b.otp || ''));
+            res = v.ok ? json({ ok: true, buyer: await import('./last-buyer.js').then((m) => m.lastBuyer(env, phone)).catch(() => null) })
+              : json({ ok: false, otp_invalid: true, expired: !!v.expired, error: v.error });
+          }
         }
       }
       /* Build 058: claim store credit with the WhatsApp code (the same code then covers the COD confirmation) */
@@ -808,6 +830,7 @@ export async function runCron(env0, via = 'vercel') {
   /* GoKwik / Shopify-checkout orders into the dashboard (lib/shopify-import.js) */
   const shopImport = await import('./shopify-import.js').then((m) => m.importShopifyOrders(env)).catch((e) => ({ error: String(e.message || e) }));
   console.log('shopify import', JSON.stringify(shopImport));
+  await import('./meta.js').then((m) => m.heldCodSweep(env)).then((r) => { if (r.sent || r.failed) console.log('held cod purchases', JSON.stringify(r)); }).catch((e) => console.error('heldCodSweep', e.message));
   const gkCapi = await import('./shopify-import.js').then((m) => m.gkCapiSweep(env)).catch((e) => ({ error: String(e.message || e) }));
   if (gkCapi.sent || gkCapi.failed || gkCapi.error) console.log('gk capi', JSON.stringify(gkCapi));
   const gkDash = await import('./gokwik-dash.js').then((m) => m.syncAbandoned(env, { days: 1, max: 15 })).catch((e) => ({ error: String(e.message || e) }));

@@ -1,6 +1,6 @@
 /**
  * Address was a link (Google Maps URL, a URL the browser autofilled, a Plus Code): stop the pickup, ask the customer
- * for the written address (template address_fix_v1 with an Edit address button -> the signed address form), and
+ * for the written address (template address_fix_v2 with an Edit address button -> the signed address form), and
  * book the parcel again with ShipPrime the moment they save it (lib/wa-address.js calls rebookAfterFix).
  */
 export const FIX_NOTE = 'Address fix: the address was a link, asked the customer for the written one';

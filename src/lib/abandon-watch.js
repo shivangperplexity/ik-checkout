@@ -48,6 +48,14 @@ export async function dueKind(env, phone, t = now()) {
   return { kind: '', why: h.sent >= 2 ? 'nudged twice' : 'nudged' };
 }
 
+/** Our checkout's open leads of the last 3 days, in the shape listAbandoned gives. */
+export async function ownAbandoned(env, t = now()) {
+  const r = (await env.DB.prepare("SELECT phone, cart_json, updated_at FROM leads WHERE status='open' AND COALESCE(step,'')<>'gokwik' AND updated_at>? AND updated_at<? ORDER BY updated_at DESC LIMIT 200")
+    .bind(t - 3 * 86400, t - 30 * 60).all().catch(() => ({ results: [] }))).results || [];
+  return r.filter((x) => { try { return JSON.parse(x.cart_json || '[]').length > 0; } catch { return false; } })
+    .map((x) => ({ phone: x.phone, created_at: new Date(Number(x.updated_at) * 1000).toISOString(), ordered: false }));
+}
+
 export async function watchAbandoned(env, { force = false } = {}) {
   if (!env.DB) return { skipped: 'no db' };
   const hr = istHour();
@@ -56,7 +64,10 @@ export async function watchAbandoned(env, { force = false } = {}) {
   if (!force && !(await claim(env, 'abwatch:' + Math.floor(now() / 600), 900))) return { skipped: 'ran' };
   const G = await import('./gokwik-dash.js');
   const sync = await G.syncAbandoned(env, { days: 1, max: 40 }).catch((e) => ({ error: String(e.message || e).slice(0, 120) }));
-  const rows = await G.listAbandoned(env, { days: 3 });
+  const rows = await G.listAbandoned(env, { days: 3 }).catch(() => []);
+  /* Build 095: our own checkout's unfinished orders (a full mobile number was typed) next to GoKwik's carts, under the
+     same rules: 30 min to finish, spaced sends, quiet hours, one message and never more than two per number. */
+  rows.push(...await ownAbandoned(env, now()));
   const Q = await import('./nudge-queue.js');
   const t = now(), seen = new Set(), add = { gk_abandoned: [], gk_retry: [], gk_renudge: [] };
   for (const r of rows) {

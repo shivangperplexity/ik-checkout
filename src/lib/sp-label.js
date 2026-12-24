@@ -118,7 +118,7 @@ export function contentsRows(items) {
 }
 
 /** ShipPrime label bytes + the order's items -> the designed label. */
-export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', site = 'inkkulture.in' } = {}) {
+export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', site = 'inkkulture.in', alt = '' } = {}) {
   const lines = await textLines(bytes);
   const head = lines.find((l) => /^shipped by$/i.test(l.str));
   if (!head || head.y < 60 || head.y > 260) return rebrandShipper(bytes, brand);
@@ -170,7 +170,14 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
       const step = as + 1.6, a0 = nm.y - 14;
       al.forEach((t, k) => page.drawText(t, { x: nx, y: a0 - k * step + dy, size: as, font: reg, color: ink }));
       const mt = 'Mobile: ' + mob.str.replace(/^mobile:?\s*/i, '');
-      page.drawText(fit(bold, mt, 11, X1 - nx), { x: nx, y: Math.min(a0 - al.length * step - 2, mob.y) + dy, size: 11, font: bold, color: ink });
+      const my = Math.min(a0 - al.length * step - 2, mob.y + (alt ? 5 : 0));   /* a little higher when a second number goes under it */
+      page.drawText(fit(bold, mt, 11, X1 - nx), { x: nx, y: my + dy, size: 11, font: bold, color: ink });
+      /* the second number, small, under the mobile number; beside it when a long address leaves no room above the line */
+      if (alt) {
+        const next = lines.filter((l) => Math.abs(l.x - nx) < 4 && l.y < mob.y - 4).sort((p, q) => q.y - p.y)[0], line = next ? next.y + 18.6 : mob.y - 11.4;
+        const under = my - 9.6 >= line + 1;
+        page.drawText('Alt mobile: ' + alt, { x: under ? nx : nx + bold.widthOfTextAtSize(mt, 11) + 10, y: (under ? my - 9.6 : my) + dy, size: 7.5, font: reg, color: ink });
+      }
     }
   }
 
@@ -266,4 +273,19 @@ export async function designSpLabel(bytes, { items = [], brand = 'Ink Kulture', 
   page.drawLine({ start: { x: X0, y: BOTTOM + 7 }, end: { x: (L + R) / 2 - tw2 / 2 - 6, y: BOTTOM + 7 }, thickness: 0.6, color: hair });
   page.drawLine({ start: { x: (L + R) / 2 + tw2 / 2 + 6, y: BOTTOM + 7 }, end: { x: X1, y: BOTTOM + 7 }, thickness: 0.6, color: hair });
   return doc.save();
+}
+
+/** Shiprocket's label prints no phone number at all: the second number goes small under the "Ship To" address. */
+export async function addAltPhone(bytes, alt) {
+  if (!alt) return bytes;
+  try {
+    const lines = await textLines(bytes), head = lines.find((l) => /^ship(ped)? to$/i.test(l.str));
+    if (!head) return bytes;
+    const col = lines.filter((l) => Math.abs(l.x - head.x) < 4 && l.y < head.y).sort((a, b) => b.y - a.y), blk = [];
+    let prev = head.y; for (const l of col) { if (prev - l.y > 16) break; blk.push(l); prev = l.y; }
+    const next = col[blk.length], room = !next || prev - 11 > next.y + 24;
+    const doc = await PDFLib.PDFDocument.load(bytes), page = doc.getPages()[0], reg = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+    page.drawText('Alt mobile: ' + alt, { x: room ? head.x : head.x + head.w + 10, y: room ? prev - 11 : head.y, size: 7.5, font: reg, color: PDFLib.rgb(0, 0, 0) });
+    return await doc.save();
+  } catch (e) { console.error('alt phone on label', e.message); return bytes; }
 }

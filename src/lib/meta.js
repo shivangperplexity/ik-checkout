@@ -153,6 +153,26 @@ export async function confirmedSweep(env, { max = 25 } = {}) {
 }
 
 /**
+ * Build 095: Cash on Delivery orders of our own checkout placed without the WhatsApp code. Their Purchase was held back;
+ * it goes out once committed() is true, with the order's own event id, dated at the order time (same ad click).
+ */
+export async function heldCodSweep(env, { max = 25, send = sendPurchase } = {}) {
+  if (!env.DB) return { skipped: 'no db' };
+  const c = metaCfg(env);
+  if (!c.pixelId || !c.token) return { skipped: 'no pixel' };
+  const t = Math.floor(Date.now() / 1000);
+  const rows = (await env.DB.prepare(`SELECT * FROM orders WHERE method='cod' AND capi_at IS NULL AND event_id LIKE 'ik\\_%' AND order_name IS NOT NULL AND status='placed'
+      AND created_at > ? AND created_at < ? AND ${committed(env, t - WEEK)} ORDER BY created_at LIMIT ?`).bind(t - WEEK + 3600, t - 180, max).all()).results || [];
+  const out = { sent: 0, failed: 0 };
+  for (const r of rows) {
+    const res = await send(env, { ...purchasePayload(r, r.order_name), eventTime: Number(r.created_at) });
+    await recordCapi(env, r.event_id, res);
+    if (res.ok) out.sent++; else out.failed++;
+  }
+  return out;
+}
+
+/**
  * PrepaidPurchase (Dec 2026): money already paid, for ad sets optimised on prepaid buyers only. Fires for orders paid
  * online, partial COD with an advance paid, and COD orders converted to prepaid by the payment link. One server event
  * per order (event_id pp_<order id>), dated at the order time (same ad click), value = order total. The normal
@@ -241,6 +261,8 @@ export async function resendDue(env, opts = {}) {
     if (!includeCancelled && r.status === 'cancelled') return false;
     /* a GoKwik order not sent yet is waiting for the customer to confirm: gkCapiSweep sends it then */
     if (!r.capi_at && String(r.idem || '').startsWith('shop-')) return false;
+    /* likewise our own COD order placed without the WhatsApp code: heldCodSweep */
+    if (!r.capi_at && r.method === 'cod' && /^ik_/.test(String(r.event_id || '')) && !r.otp_at && !(Number(r.advance_paise) > 0) && c.confirm_only !== false && env.SETTINGS?.meta?.confirm_only !== false) return false;
     const sentTo = r.capi_pixel || (r.capi_at ? '' : base);
     if (sentTo !== c.pixelId) return true;
     return r.capi_at && r.capi_ok === false && (opts.anyTries || Number(r.capi_tries || 0) < 4);

@@ -21,15 +21,29 @@ export async function applySwaps(env, id, items) {
   });
 }
 
+/** The checkout's second phone number (order attribute). Printed small under the mobile number on our courier labels
+    (lib/labels.js) and sent to Shiprocket in its own field; the address itself is not touched. */
+export const ALT_PHONE_KEY = 'Alternate phone';
+/** Pure: the number from an order's attributes, '' when there is none, it is wrong, or it repeats the main one. */
+export function altPhoneFrom(attrs, phone = '') {
+  const d = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+  const alt = d(((attrs || []).find((x) => x.key === ALT_PHONE_KEY) || {}).value);
+  return /^[6-9]\d{9}$/.test(alt) && alt !== d(phone) ? alt : '';
+}
+export async function orderAltPhone(env, id) {
+  const d = await gql(env, 'query($id:ID!){ order(id:$id){ customAttributes{ key value } shippingAddress{ phone } } }', { id: `gid://shopify/Order/${id}` });
+  return altPhoneFrom(d.order?.customAttributes, d.order?.shippingAddress?.phone);
+}
+
 /** Everything Shiprocket + the package-size engine need from one order. Read live; nothing here is stored. */
 export async function orderForShipping(env, id) {
   const d = await gql(env, `query($id:ID!){ order(id:$id){ id name email cancelledAt displayFulfillmentStatus
-    shippingAddress{ name firstName lastName address1 address2 city province zip phone }
+    shippingAddress{ name firstName lastName address1 address2 city province zip phone } customAttributes{ key value }
     lineItems(first:50){ nodes{ title quantity sku variantTitle discountedUnitPriceSet{shopMoney{amount}}
       product{ productType tags } variant{ inventoryItem{ measurement{ weight{ value unit } } } } } } } }`, { id: `gid://shopify/Order/${id}` });
   const o = d.order; if (!o) return null;
   return {
-    name: o.name, email: o.email || '', cancelled: !!o.cancelledAt, fulfillment: o.displayFulfillmentStatus, address: o.shippingAddress || {},
+    name: o.name, email: o.email || '', cancelled: !!o.cancelledAt, fulfillment: o.displayFulfillmentStatus, address: { ...(o.shippingAddress || {}), altPhone: altPhoneFrom(o.customAttributes, o.shippingAddress?.phone) },
     items: await applySwaps(env, id, (o.lineItems?.nodes || []).map((l) => {
       const w = l.variant?.inventoryItem?.measurement?.weight;
       return { title: l.title, quantity: l.quantity, sku: l.sku || '', variantTitle: l.variantTitle || '', tags: l.product?.tags || [], productType: l.product?.productType || '',
