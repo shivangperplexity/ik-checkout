@@ -1,0 +1,31 @@
+# Render: one always-on server (src/host/server.js) and one Postgres, both in Singapore.
+# The other keys (Shopify, WhatsApp, Meta ...) are added in Render's dashboard, never here.
+# CRON_ON stays 0 until Vercel is switched off, or customers could get a message twice.
+services:
+  - type: web
+    name: ik-checkout
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    branch: render-host
+    rootDir: src
+    buildCommand: npm ci --omit=dev
+    startCommand: node --max-old-space-size=384 host/server.js
+    healthCheckPath: /api/health
+    domains: [app.inkkulture.in]
+    autoDeployTrigger: commit
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: CRON_ON, value: "0" }
+      - { key: DATABASE_URL, fromDatabase: { name: ik-db, property: connectionString } }
+      - { key: CRON_SECRET, generateValue: true }
+      - { key: ADMIN_TOKEN, generateValue: true }
+      - { key: STORE_URL, value: "https://www.inkkulture.in" }
+databases:
+  - name: ik-db
+    databaseName: ikdata
+    region: singapore
+    plan: 0.1c-256mb
+    postgresMajorVersion: "18"
+    diskSizeGB: 1
+    ipAllowList: []
