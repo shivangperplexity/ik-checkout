@@ -135,8 +135,29 @@ export function startTimers() {
   return true;
 }
 
+/* ---------- one-time database copy ----------
+   With OLD_DATABASE_URL set, COPY_DB=<any new word> copies the old database here once at the next start (the word is
+   remembered, so a restart does not repeat it). A word starting with "replace" overwrites a copy made earlier.
+   Never while the timers are on: then this database is the live one. */
+export async function copyOnce(env = process.env) {
+  const word = String(env.COPY_DB || '');
+  if (!word || !env.OLD_DATABASE_URL) return 'off';
+  if (env.CRON_ON === '1') { console.error('copy: refused, this database is live (CRON_ON=1)'); return 'refused'; }
+  const { default: pg } = await import('pg');
+  const mark = async (fn) => { const c = new pg.Client({ connectionString: env.DATABASE_URL }); await c.connect(); try { return await fn(c); } finally { await c.end(); } };
+  const done = await mark(async (c) => (await c.query("SELECT v FROM schema_meta WHERE k='copied'")).rows[0]?.v).catch(() => null);
+  if (done === word) { console.log('copy: already done for', word); return 'done before'; }
+  const { spawn } = await import('node:child_process');
+  console.log('copy: started');
+  const code = await new Promise((ok) => spawn(process.execPath, [path.join(HERE, '..', 'tools', 'copy-db.mjs'), ...(word.startsWith('replace') ? ['--replace'] : [])], { stdio: 'inherit', env }).on('close', ok));
+  if (code !== 0) { console.error('copy: FAILED, nothing was changed here'); return 'failed'; }
+  await mark((c) => c.query("INSERT INTO schema_meta (k, v, at) VALUES ('copied', $1, $2) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, at=EXCLUDED.at", [word, Math.floor(Date.now() / 1000)]));
+  console.log('copy: finished');
+  return 'copied';
+}
+
 if (process.env.NODE_ENV !== 'test') {
-  server.listen(PORT, '0.0.0.0', () => { console.log('listening on', PORT); startTimers(); });
+  server.listen(PORT, '0.0.0.0', () => { console.log('listening on', PORT); copyOnce().catch((e) => console.error('copy', e.message)); startTimers(); });
   /* a new version is starting: finish what is running, then stop */
   process.on('SIGTERM', () => { server.close(); server.closeIdleConnections?.(); Promise.race([Promise.allSettled([...later]), new Promise((r) => setTimeout(r, 20000))]).then(() => setTimeout(() => process.exit(0), 500)); });
 }
