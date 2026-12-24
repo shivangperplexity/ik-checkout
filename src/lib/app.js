@@ -392,6 +392,32 @@ async function saveOrder(env, r, order, status) {
   ]);
 }
 
+/**
+ * Build 101 (25 Dec 2026): the checkout steps before the Purchase, sent to Meta from the server as well (same event id as the
+ * browser pixel, so Meta keeps one). GoKwik did this for its own checkout; without it ad blockers and in-app browsers lose them.
+ * Body (text/plain JSON): { n, id, v (rupees), c: [{id, quantity, item_price}], a: {sid, fbp, fbc}, b: {phone, name, …}, u }
+ */
+const PX_STEPS = new Set(['InitiateCheckout', 'AddShippingInfo', 'AddPaymentInfo']);
+export async function pxStep(env, b, { ip = '', ua = '' } = {}) {
+  const n = String(b?.n || ''), id = String(b?.id || ''), v = Number(b?.v);
+  if (!PX_STEPS.has(n) || !/^[\w-]{8,64}$/.test(id) || !(v >= 0 && v < 200000)) return null;
+  const a = b.a || {}, y = b.b || {}, name = String(y.name || '').trim().split(/\s+/), fb = (x) => (/^fb\.\d\.\d+\.[\w.-]{1,500}$/.test(String(x || '')) ? String(x) : undefined);
+  const contents = (Array.isArray(b.c) ? b.c : []).slice(0, 30).filter((x) => /^\d+$/.test(String(x?.id))).map((x) => ({ id: String(x.id), quantity: Math.max(1, Math.round(Number(x.quantity) || 1)), item_price: Number(x.item_price) || undefined }));
+  return { eventName: n, eventId: id, valuePaise: Math.round(v * 100), contents, numItems: contents.reduce((t, x) => t + x.quantity, 0) || undefined,
+    sid: /^[\w-]{8,64}$/.test(String(a.sid || '')) ? a.sid : undefined, fbp: fb(a.fbp), fbc: fb(a.fbc), ip: ip || undefined, ua: ua || undefined, sourceUrl: /^https:\/\/www\.inkkulture\.in\//.test(String(b.u || '')) ? String(b.u).slice(0, 500) : undefined,
+    phone: cleanPhone(y.phone) || undefined, email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(y.email || '')) ? y.email : undefined, firstName: name[0] || undefined, lastName: name.slice(1).join(' ') || undefined,
+    city: String(y.city || '').slice(0, 60) || undefined, stateCode: stateCode(y.state) || undefined, pincode: /^\d{6}$/.test(String(y.pincode || '')) ? y.pincode : undefined };
+}
+async function handlePx(req, env, ctx) {
+  const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim();
+  if (!allowedOrigins(env).includes(req.headers.get('Origin') || '') || !(await rateLimit(env, 'px:' + (ip || 'x'), 120))) return json({ ok: false }, 403);
+  let b = {}; try { b = JSON.parse(await req.text()); } catch { return json({ ok: false }, 400); }
+  const e = await pxStep(env, b, { ip, ua: req.headers.get('User-Agent') || '' });
+  if (!e) return json({ ok: false }, 400);
+  ctx.waitUntil(sendPurchase(env, e).then((r) => { if (!r.ok && !r.skipped) console.error('px', e.eventName, r.error); }));
+  return json({ ok: true });
+}
+
 /** Pixel ID for the browser Purchase in IK checkout (same dataset as the server event, so Meta de-duplicates). */
 const metaPx = (env) => { const c = metaCfg(env); return c.browser ? c.pixelId : ''; };
 
@@ -756,6 +782,7 @@ export async function handle(req, env0, ctx) {
       if (!clientOk(req, env)) return json({ ok: false, error: 'forbidden' }, 403);
       let res;
       if (path === '/api/quote' && req.method === 'POST') res = await handleQuote(req, env);
+      else if (path === '/api/px' && req.method === 'POST') res = await handlePx(req, env, ctx);
       else if (path === '/api/lead' && req.method === 'POST') res = await handleLead(req, env);
       else if (path === '/api/track' && req.method === 'POST') res = await handleTrack(req, env);
       else if (path === '/api/order' && req.method === 'POST') res = await withTrack(env, await handleOrder(req, env, ctx));

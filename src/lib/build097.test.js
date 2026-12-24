@@ -47,3 +47,15 @@ test('Partial COD: free delivery, no COD fee, and no 10% off (that is for full o
   const cfg = pricingCfg({ SETTINGS: { checkout: { cod_fee: 51 } } }, { pv: 2 }), lines = [{ unit: 44400, qty: 1, productType: 'x' }], q = quoteBoth(lines, cfg);
   assert.deepEqual([q.prepaid.total, priceParts(lines, cfg).total, q.cod.total], [39400, 44400, 49500]);
 });
+
+test('checkout steps go to Meta from the server too: known steps only, clean fields, ids of the browser event', async () => {
+  const { pxStep } = await import('./app.js');
+  const { sendPurchase } = await import('./meta.js');
+  const e = await pxStep({}, { n: 'InitiateCheckout', id: 'ic_12345678', v: 444, c: [{ id: 123, quantity: 1, item_price: 444 }, { id: 'x' }], a: { sid: 'abcdef123456', fbp: 'fb.1.1700000000000.123', fbc: 'javascript:1' }, b: { phone: '98765 43210', name: 'Asha R Nair', state: 'Kerala', pincode: '682001' }, u: 'https://www.inkkulture.in/x' }, { ip: '1.2.3.4', ua: 'Safari' });
+  assert.deepEqual([e.contents.length, e.fbp, e.fbc, e.phone, e.firstName, e.lastName, e.stateCode], [1, 'fb.1.1700000000000.123', undefined, '9876543210', 'Asha', 'R Nair', 'KL']);
+  assert.equal(await pxStep({}, { n: 'Purchase', id: 'ic_12345678', v: 1 }), null);
+  let sent; globalThis.fetch = async (u, i) => { sent = JSON.parse(i.body).data[0]; return new Response('{"events_received":1}'); };
+  assert.equal((await sendPurchase({ META_PIXEL_ID: '1', META_CAPI_TOKEN: 't' }, e)).ok, true);
+  assert.equal(sent.event_name, 'InitiateCheckout'); assert.equal(sent.event_id, 'ic_12345678'); assert.equal(sent.user_data.external_id.length, 2);
+  assert.deepEqual(sent.custom_data.content_ids, ['123']); assert.equal(sent.custom_data.value, 444); assert.equal(sent.user_data.client_ip_address, '1.2.3.4');
+});

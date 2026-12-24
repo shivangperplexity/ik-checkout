@@ -54,7 +54,8 @@ export async function sendPurchase(env, o) {
     st: o.stateCode ? [await sha256hex(norm(o.stateCode))] : undefined,
     zp: o.pincode ? [await sha256hex(o.pincode)] : undefined,
     country: [await sha256hex('in')],
-    external_id: o.phone ? [await sha256hex(o.phone)] : undefined,
+    /* the number, plus this browser's session id: ties the first checkout step to the Purchase before a number is typed */
+    external_id: o.phone || o.sid ? await Promise.all([o.phone, o.sid].filter(Boolean).map((x) => sha256hex(String(x)))) : undefined,
     fbp: o.fbp || undefined,
     fbc: o.fbc || undefined,
     client_ip_address: o.ip || undefined,
@@ -71,7 +72,7 @@ export async function sendPurchase(env, o) {
         action_source: o.ua ? 'website' : 'other',
         event_source_url: o.sourceUrl || undefined,
         user_data: user,
-        custom_data: { currency: 'INR', value: Number(rupees(valuePaise)), order_id: o.orderName, num_items: o.numItems, content_type: 'product', contents: o.contents },
+        custom_data: { currency: 'INR', value: Number(rupees(valuePaise)), order_id: o.orderName, num_items: o.numItems, content_type: 'product', content_ids: Array.isArray(o.contents) && o.contents.length ? o.contents.map((x) => String(x.id)) : undefined, contents: o.contents },
       },
     ],
   };
@@ -228,6 +229,7 @@ export async function deliveredSweep(env, { max = 25 } = {}) {
 
 export function purchasePayload(row, orderName, ip, ua) {
   return ({
+    sid: row.sid || undefined,
     eventId: row.eventId || row.event_id, orderName, valuePaise: row.total ?? row.total_paise,
     method: row.method, advancePaise: row.advance_paise ?? row.partial?.advance,
     phone: row.buyer?.phone ?? row.phone, email: row.buyer?.email ?? row.email, firstName: row.buyer?.firstName ?? row.first_name, lastName: row.buyer?.lastName ?? row.last_name,
