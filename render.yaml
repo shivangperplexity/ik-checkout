@@ -12,6 +12,7 @@ services:
     buildCommand: npm ci --omit=dev
     startCommand: node --max-old-space-size=384 host/server.js
     healthCheckPath: /api/health
+    domains: [app.inkkulture.in]
     autoDeployTrigger: commit
     envVars:
       - { key: NODE_VERSION, value: "22" }
