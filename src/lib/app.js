@@ -566,7 +566,8 @@ async function handleRzpWebhook(req, env, ctx) {
     const done = await completePaid(env, ctx, req, row);
     console.log('rzp webhook', v.receipt, done.ok ? 'confirmed ' + (done.order_name || '') : 'not confirmed: ' + done.why);
   })().catch((e) => console.error('rzp webhook', oid, e.message));
-  await work;
+  /* answered at once: Razorpay gives up after 5 seconds and switches a webhook off when too many calls fail */
+  ctx.waitUntil(work);
   return new Response('ok');
 }
 
@@ -778,6 +779,9 @@ export async function handle(req, env0, ctx) {
       return json({ ok: true, ...r, promo: await pr, sync });
     }
 
+    /* Razorpay calls from its own servers (no Origin header), so this one is let in by its signature, before the store-only check */
+    if (path === '/api/rzp/webhook' && req.method === 'POST') return handleRzpWebhook(req, env, ctx);
+
     if (path.startsWith('/api/')) {
       if (!clientOk(req, env)) return json({ ok: false, error: 'forbidden' }, 403);
       let res;
@@ -801,7 +805,6 @@ export async function handle(req, env0, ctx) {
       }
       else if (path === '/api/payu/status' && req.method === 'POST') res = await withTrack(env, await handlePayuStatus(req, env, ctx));
       else if (path === '/api/rzp/verify' && req.method === 'POST') res = await withTrack(env, await handleRzpVerify(req, env, ctx));
-      else if (path === '/api/rzp/webhook' && req.method === 'POST') res = await handleRzpWebhook(req, env, ctx);
       else if (path === '/api/gokwik/webhook' && req.method === 'POST') res = await handleGokwik(req, env);
       /* Build 066: check a UPI ID (and show its holder's name) before sending a payment request to it */
       else if (path === '/api/upi/verify' && req.method === 'POST') {
