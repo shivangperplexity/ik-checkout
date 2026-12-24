@@ -8,7 +8,7 @@ import { cleanPhone } from './util.js';
 
 const now = () => Math.floor(Date.now() / 1000);
 const J = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
-export const PAGE = 'https://ik-checkout.vercel.app/refer';
+export const PAGE = String(process.env.WORKER_URL || 'https://ik-checkout.vercel.app').replace(/\/$/, '') + '/refer';
 
 /** Who can have a code: anyone with an order that reached the store, or a code already made for them. */
 async function eligible(env, phone) {

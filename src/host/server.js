@@ -1,0 +1,142 @@
+// Runs the same app on any always-on Node host (Render): what Vercel did for us is done here.
+//   - pages in public/ and the short addresses that vercel.json rewrites (/admin, /creator, /refer, /c/<code>, /review/<token> ...)
+//   - every /api/* request goes to the same handler as before (api/[[...slug]].js)
+//   - the two timers (every minute, every 5 minutes) run in this process, ONLY when CRON_ON=1. Never have them on in two
+//     places at once (Vercel and here): customers could get a message twice.
+import http from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(HERE, '..', 'public');
+const zip = promisify(gzip);
+const PORT = Number(process.env.PORT || 3000), MAX_BODY = 10 * 1024 * 1024;
+
+/* work that goes on after the answer is sent: @vercel/functions looks here for the host's waitUntil */
+const later = new Set();
+const keep = (p) => { const x = Promise.resolve(p).catch((e) => console.error('background', e?.message || e)).finally(() => later.delete(x)); later.add(x); };
+globalThis[Symbol.for('@vercel/request-context')] = { get: () => ({ waitUntil: keep }) };
+process.on('unhandledRejection', (e) => console.error('unhandledRejection', e?.message || e));
+process.on('uncaughtException', (e) => { console.error('uncaughtException', e); process.exit(1); });
+
+const app = (await import(new URL('../api/' + encodeURIComponent('[[...slug]].js'), import.meta.url).href)).default;
+
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', mp4: 'video/mp4', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', sh: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8' };
+const PAGES = { '/sf.js': '/cw-sf.js', '/demo': '/cw-demo.html', '/partner': '/cw-partner.html', '/admin': '/admin.html', '/creator': '/creator.html', '/refer': '/refer.html' };
+const TEXTY = /^(text\/|application\/(json|javascript)|image\/svg)/;
+
+/** The visitor's address. The host's proxy adds it; a value the visitor sends himself is not trusted. */
+export function clientIp(h, socketIp = '') {
+  const cf = String(h['cf-connecting-ip'] || h['true-client-ip'] || '').trim();
+  if (cf) return cf;
+  const list = String(h['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return list[0] || String(socketIp).replace(/^::ffff:/, '');
+}
+
+const cache = new Map();
+async function file(name) {
+  const full = path.join(PUB, path.normalize(name));
+  if (full !== PUB && !full.startsWith(PUB + path.sep)) return null;
+  const s = await stat(full).catch(() => null);
+  if (!s || !s.isFile()) return null;
+  const hit = cache.get(full);
+  if (hit && hit.at === s.mtimeMs) return hit;
+  const body = await readFile(full), type = TYPES[path.extname(full).slice(1).toLowerCase()] || 'application/octet-stream';
+  const f = { at: s.mtimeMs, body, type, etag: '"' + createHash('sha1').update(body).digest('base64url').slice(0, 20) + '"', gz: TEXTY.test(type) && body.length > 1024 ? await zip(body) : null };
+  if (body.length < 3e6) cache.set(full, f);
+  return f;
+}
+
+async function sendFile(req, res, name) {
+  const f = await file(name);
+  if (!f) return false;
+  const font = name.startsWith('/fonts/'), sf = name === '/cw-sf.js';
+  const h = { 'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding', 'Cache-Control': font ? 'public, max-age=31536000, immutable' : sf ? 'public, max-age=300' : 'public, max-age=0, must-revalidate' };
+  if (font || sf) h['Access-Control-Allow-Origin'] = '*';
+  if (String(req.headers['if-none-match'] || '').includes(f.etag)) { res.writeHead(304, h); res.end(); return true; }
+  const gz = f.gz && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+  const body = gz ? f.gz : f.body;
+  if (gz) h['Content-Encoding'] = 'gzip';
+  h['Content-Length'] = body.length;
+  res.writeHead(200, h);
+  res.end(req.method === 'HEAD' ? undefined : body);
+  return true;
+}
+
+async function readBody(req) {
+  const parts = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > MAX_BODY) throw Object.assign(new Error('too large'), { status: 413 }); parts.push(c); }
+  return Buffer.concat(parts);
+}
+
+async function toApp(req, res, url) {
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (/^(x-vercel-|connection$|keep-alive$|transfer-encoding$|host$)/.test(k)) continue;
+    if (Array.isArray(v)) v.forEach((x) => headers.append(k, x)); else if (v != null) headers.set(k, v);
+  }
+  const ip = clientIp(req.headers, req.socket.remoteAddress);
+  headers.set('x-forwarded-for', ip); headers.set('x-real-ip', ip);
+  if (req.headers['cf-ipcountry']) headers.set('x-vercel-ip-country', String(req.headers['cf-ipcountry']));
+  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+  const r = await app.fetch(new Request(url.href, { method: req.method, headers, body: hasBody ? await readBody(req) : undefined }));
+  const out = {};
+  r.headers.forEach((v, k) => { if (k !== 'set-cookie') out[k] = v; });
+  const cookies = r.headers.getSetCookie?.() || []; if (cookies.length) out['set-cookie'] = cookies;
+  let body = r.body && req.method !== 'HEAD' ? Buffer.from(await r.arrayBuffer()) : null;
+  if (body && body.length > 1024 && !out['content-encoding'] && TEXTY.test(out['content-type'] || '') && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
+    body = await zip(body); out['content-encoding'] = 'gzip'; out.vary = out.vary ? out.vary + ', Accept-Encoding' : 'Accept-Encoding';
+  }
+  delete out['content-length'];
+  if (body) out['content-length'] = body.length;
+  res.writeHead(r.status, out);
+  res.end(body || undefined);
+}
+
+export const server = http.createServer(async (req, res) => {
+  try {
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+    const url = new URL(req.url, 'https://' + host);
+    let p; try { p = decodeURIComponent(url.pathname); } catch { p = url.pathname; }
+    if (p === '/collab') { res.writeHead(307, { Location: 'https://www.inkkulture.in/pages/collab' + url.search }); return res.end(); }
+    if (p === '/' && host === 'app.codwing.com') { url.pathname = '/api/cw/app'; return await toApp(req, res, url); }
+    if (p.startsWith('/api/') || /^\/(c|review)\/[A-Za-z0-9]+\/?$/.test(p)) return await toApp(req, res, url);
+    if (req.method === 'GET' || req.method === 'HEAD') { if (await sendFile(req, res, PAGES[p] || p)) return; }
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found');
+  } catch (e) {
+    console.error('server', req.method, String(req.url).split('?')[0], e?.message || e);
+    if (!res.headersSent) res.writeHead(e?.status || 500, { 'Content-Type': 'application/json' });
+    res.end('{"ok":false,"error":"Something went wrong, please try again"}');
+  }
+});
+
+/* ---------- timers ---------- */
+const busy = {};
+async function tick(route, limit) {
+  if (busy[route] && Date.now() - busy[route] < limit) return;
+  const t = busy[route] = Date.now();
+  try {
+    const r = await app.fetch(new Request('https://localhost' + route, { headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` } }));
+    await r.text();
+    if (!r.ok) console.error('timer', route, r.status);
+  } catch (e) { console.error('timer', route, e?.message || e); } finally { if (busy[route] === t) busy[route] = 0; }
+}
+export function startTimers() {
+  if (process.env.CRON_ON !== '1' || !process.env.CRON_SECRET) { console.log('timers are OFF (CRON_ON is not 1)'); return false; }
+  const next = () => setTimeout(() => {
+    next();
+    tick('/api/cron-q', 5 * 60000);
+    if (new Date().getUTCMinutes() % 5 === 0) tick('/api/cron', 10 * 60000);
+  }, 60000 - (Date.now() % 60000) + 500);
+  next(); console.log('timers are ON');
+  return true;
+}
+
+if (process.env.NODE_ENV !== 'test') {
+  server.listen(PORT, '0.0.0.0', () => { console.log('listening on', PORT); startTimers(); });
+  /* a new version is starting: finish what is running, then stop */
+  process.on('SIGTERM', () => { server.close(); server.closeIdleConnections?.(); Promise.race([Promise.allSettled([...later]), new Promise((r) => setTimeout(r, 20000))]).then(() => setTimeout(() => process.exit(0), 500)); });
+}

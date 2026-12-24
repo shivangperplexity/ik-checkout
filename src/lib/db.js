@@ -1,5 +1,6 @@
 // Tiny adapter so the app code keeps its prepare().bind().run()/first()/all() calls.
-// Backed by Postgres (Neon via the Vercel Marketplace). Tables are created on first use.
+// Backed by Postgres: Neon (over HTTP) or any ordinary Postgres server (Render) through `pg`, chosen by the address.
+// Tables are created on first use.
 import { neon } from '@neondatabase/serverless';
 
 export const SCHEMA = [
@@ -250,10 +251,27 @@ export function schemaFingerprint() {
   return fpCache;
 }
 
+/** Same call for both: query(text, params) -> rows. */
+export const isNeon = (url) => { try { return /\.neon\.tech$/i.test(new URL(url).hostname); } catch { return false; } };
+function connect(url, env = {}) {
+  if (isNeon(url)) return neon(url);
+  let pool;
+  return {
+    async query(text, params) {
+      pool ||= import('pg').then(({ default: pg }) => {
+        const p = new pg.Pool({ connectionString: url, max: Number(env.DB_POOL || 10), idleTimeoutMillis: 60000, connectionTimeoutMillis: 10000, keepAlive: true });
+        p.on('error', (e) => console.error('db idle connection', e.message));
+        return p;
+      });
+      return (await (await pool).query(text, params)).rows;
+    },
+  };
+}
+
 export function makeDb(env) {
   const url = env.DATABASE_URL || env.POSTGRES_URL;
   if (!url) return null;
-  sqlClient ||= neon(url);
+  sqlClient ||= connect(url, env);
   const sql = sqlClient;
   const run = async (text, params) => {
     /* Nov 2026: the ~150 statements above used to run on EVERY cold start (one HTTP round trip each, ~6-7 s), so
@@ -273,7 +291,7 @@ export function makeDb(env) {
        then showed "Load failed". Those errors happen before the query reaches the database, so retry twice. */
     for (let n = 0; ; n++) {
       try { return await sql.query(q, params); }
-      catch (e) { if (n >= 2 || !/fetch failed|Error connecting to database|ECONNRESET|ETIMEDOUT|socket hang up/i.test(String(e?.message || e))) throw e; await new Promise((r) => setTimeout(r, 250 + n * 600)); }
+      catch (e) { if (n >= 2 || !/fetch failed|Error connecting to database|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up|timeout exceeded when trying to connect/i.test(String(e?.message || e))) throw e; await new Promise((r) => setTimeout(r, 250 + n * 600)); }
     }
   };
   return {
