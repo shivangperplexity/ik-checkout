@@ -4,7 +4,7 @@ import { cameFromAd } from './attribution.js';
 import { loadLines, splitSoldOut, createDraft, completeDraft, addTags, removeTags, cancelOrder, createPartialOrder, ALT_PHONE_KEY } from './shopify.js';
 import { decide, quoteFlag, reasonText } from './partial-cod.js';
 import { priceCart, quoteBoth, rupees, pricingCfg } from './pricing.js';
-import { sendOtp, checkOtp, otpOn, otpStatus, otpDelivery, recentlyVerified, waDown } from './cod-otp.js';
+import { sendOtp, checkOtp, otpOn, otpStatus, otpDelivery, recentlyVerified, otpUsed, waDown } from './cod-otp.js';
 import { buildPayuForm, verifyResponse, upiIntent, upiCollect, validateVpa, verifyPayment } from './payu.js';
 import { rzpOn, rzpCheckout, rzpSignatureOk, verifyRzpOrder } from './razorpay.js';
 import { sendPurchase, metaCfg, recordCapi, purchasePayload, valueFor } from './meta.js';
@@ -177,7 +177,7 @@ async function withTrack(env, res) {
     const o = await env.DB.prepare('SELECT order_id, phone FROM orders WHERE order_name=? ORDER BY created_at DESC LIMIT 1').bind(j.orderName).first();
     let url = TRACK_PAGE;
     if (o?.order_id) {
-      const own = await recentlyVerified(env, o.phone).catch(() => false)
+      const own = !!j.otp_verified || await recentlyVerified(env, o.phone).catch(() => false)
         || Number((await env.DB.prepare('SELECT COUNT(*) AS n FROM orders WHERE phone=? AND order_id IS NOT NULL').bind(o.phone).first())?.n) === 1;
       if (own) url = await trackLink(env, o.order_id);
     }
@@ -365,7 +365,7 @@ async function handleOrder(req, env, ctx) {
 
   const order = await completeDraft(env, draft.id, true);
   await saveOrder(env, row, order, 'placed');
-  if (otpOk) await env.DB.prepare('UPDATE orders SET confirmed_at=?, otp_at=? WHERE idem=?').bind(now(), now(), idem).run();
+  if (otpOk) { await env.DB.prepare('UPDATE orders SET confirmed_at=?, otp_at=? WHERE idem=?').bind(now(), now(), idem).run(); await otpUsed(env, buyer.phone); }
   else if (method === 'cod' && !partial && waDown(env)) await env.DB.prepare('UPDATE orders SET confirmed_at=? WHERE idem=? AND confirmed_at IS NULL').bind(now(), idem).run();
   if (method === 'cod' && refBits?.credit) await onCodPlaced(env, { idem, order_id: order.legacyResourceId }).catch((e) => console.error('credit cod', e.message));
   ctx.waitUntil(afterCod(env, req, row, order));

@@ -16,6 +16,7 @@ function fakeDb() {
             rows[phone] = r ? { ...r, code_hash: hash, sent_at: t, expires_at: exp, tries: 0, verified_at: null, wamid, dstatus: null, drank: 0, sends: r.window_start < cut ? 1 : r.sends + 1, window_start: r.window_start < cut ? ws : r.window_start }
               : { phone, code_hash: hash, sent_at: t, expires_at: exp, tries: 0, sends: 1, window_start: ws, verified_at: null, wamid, dstatus: null, drank: 0 };
           } else if (/SET tries=tries\+1/.test(sql)) rows[a[0]].tries++;
+          else if (/SET verified_at=NULL, code_hash=''/.test(sql)) Object.assign(rows[a[0]], { verified_at: null, code_hash: '', expires_at: 0 });
           else if (/SET verified_at/.test(sql)) rows[a[1]].verified_at = rows[a[1]].verified_at || a[0];
           else if (/SET dstatus/.test(sql)) { for (const r of Object.values(rows)) if (r.wamid === a[2] && (r.drank || 0) < a[3]) { r.dstatus = a[0]; r.drank = a[1]; } }
           return {};
@@ -85,4 +86,15 @@ test('ask for the code only once WhatsApp says delivered; failed means the old f
   await otpStatus(f, 'wamid.OTHER', 'delivered');
   assert.equal((await otpDelivery(f, '9999999999')).state, 'failed');
   assert.equal((await otpDelivery(f, '9000000000')).state, 'none');
+});
+
+test('one code, one Cash on Delivery order: after the order the number must verify again', async () => {
+  const { otpUsed, recentlyVerified } = await import('./cod-otp.js');
+  const e = env(); let code = '';
+  await sendOtp(e, '9876543210', { send: async (_, p, c) => { code = c; return 'w'; } });
+  assert.equal((await checkOtp(e, '9876543210', code)).ok, true);
+  assert.equal(await recentlyVerified(e, '9876543210'), true);
+  await otpUsed(e, '9876543210');
+  assert.equal(await recentlyVerified(e, '9876543210'), false);
+  assert.equal((await checkOtp(e, '9876543210', code)).ok, false);
 });

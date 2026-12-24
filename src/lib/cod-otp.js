@@ -111,6 +111,10 @@ export async function recentlyVerified(env, phone) {
   const r = await env.DB.prepare('SELECT verified_at FROM cod_otps WHERE phone=?').bind(String(phone)).first().catch(() => null);
   return !!r?.verified_at && Number(r.verified_at) >= now() - VERIFIED_TTL;
 }
+/** Build 098: one code, one Cash on Delivery order. The order is in, so the next one on this number needs a new code. */
+export async function otpUsed(env, phone) {
+  await env.DB.prepare("UPDATE cod_otps SET verified_at=NULL, code_hash='', expires_at=0 WHERE phone=?").bind(String(phone)).run().catch((e) => console.error('otp used', e.message));
+}
 export async function checkOtp(env, phone, code) {
   const c = String(code || '').replace(/\D/g, '');
   if (!/^\d{4}$/.test(c)) return { ok: false, error: 'Enter the 4-digit code' };
