@@ -50,7 +50,10 @@ export function clientIp(h, socketIp = '') {
    written into a database that is about to be replaced. Opens by itself when the copy is done. */
 let holding = process.env.HOLD === '1';
 export const isHolding = () => holding;
-let seenVia = 0;
+/* who still uses the old Vercel address: path counts, printed every 10 minutes (no query, codes left out) */
+const old = new Map();
+const oldUse = (p) => { const k = p.startsWith('/api/') ? p.slice(0, 60) : '/' + p.split('/')[1]; old.set(k, (old.get(k) || 0) + 1); };
+setInterval(() => { if (old.size) { console.log('old address used:', [...old].sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, n]) => `${k} ${n}`).join(', ')); old.clear(); } }, 600000).unref();
 const isData = (p) => p.startsWith('/api/') || /^\/(c|review)\//.test(p);
 
 const cache = new Map();
@@ -118,8 +121,8 @@ export const server = http.createServer(async (req, res) => {
     const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
     const url = new URL(req.url, 'https://' + host);
     let p; try { p = decodeURIComponent(url.pathname); } catch { p = url.pathname; }
+    if (host === 'ik-checkout.vercel.app') oldUse(p);
     if (holding && isData(p)) {
-      if (req.headers['x-vercel-id'] && seenVia++ < 3) console.log('via vercel:', host, Object.keys(req.headers).filter((k) => /^x-|forward|^cf-|^true/.test(k)).join(' '), '| list length', String(req.headers['x-forwarded-for'] || '').split(',').length);
       const health = p === '/api/health';
       res.writeHead(health ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(health ? {} : { 'Retry-After': '120' }) });
       return res.end(health ? '{"ok":true,"hold":true}' : '{"ok":false,"error":"Updating for a few minutes, please try again"}');

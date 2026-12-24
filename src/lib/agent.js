@@ -35,6 +35,11 @@ export async function handleAgent(req, env) {
   if (!(await claim(env, 'agent:' + s, 900))) return json({ ok: false, error: 'already used' }, 409);
   let args = {};
   try { args = p ? JSON.parse(unb64(p)) : {}; } catch { return json({ ok: false, error: 'bad args' }, 400); }
+  if (a === 'hooks_status' || a === 'hooks_move') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    const h = await import('./hook-move.js');
+    try { return json({ ok: true, ...(a === 'hooks_move' ? await h.hooksMove(env) : await h.hooksStatus(env)) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
   const { runAction } = await import('./admin.js');
   try { return json({ ok: true, ...(await runAction(env, a, args)) }); } catch (e) { return json({ ok: false, error: String(e.message || e) }, 200); }
 }
