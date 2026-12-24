@@ -428,7 +428,7 @@ export async function bookShipment(env, order, row, { pickOption, allowNever = f
       order_id: String(row.order_name || id).replace(/^#/, '') + rebook, order_date: istDate(), pickup_location: s.sr_pickup, channel_id: '', comment: 'Ink Kulture',
       billing_customer_name: first, billing_last_name: last || '', billing_address: a.address1 || '', billing_address_2: a.address2 || '',
       billing_city: a.city || row.city || '', billing_pincode: plan.pin, billing_state: a.province || '', billing_country: 'India',
-      billing_email: order.email || row.email || s.sr_fallback_email || '', billing_phone: digits10(a.phone) || digits10(row.phone),
+      billing_email: order.email || row.email || s.sr_fallback_email || `orders+${digits10(a.phone) || digits10(row.phone)}@inkkulture.in`, /* email is optional at checkout (Build 095) */ billing_phone: digits10(a.phone) || digits10(row.phone),
       ...(a.altPhone ? { billing_alternate_phone: a.altPhone } : {}),
       shipping_is_billing: true,
       order_items: srItems(order.items),

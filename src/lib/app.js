@@ -756,8 +756,21 @@ export async function handle(req, env0, ctx) {
         else {
           const b = await req.json().catch(() => ({}));
           const phone = cleanPhone(b.phone), code = normCode(b.ref);
-          const [o, credit, verified] = await Promise.all([code ? friendOffer(env, code, phone) : null, phone ? creditBalance(env, phone) : 0, phone ? recentlyVerified(env, phone) : false]);
-          res = json({ ok: true, ref: o?.ok ? o.amount : 0, ref_ok: !!o?.ok, name: o?.name || '', note: code && o && !o.ok ? o.why : '', credit, verified, otp: otpOn(env) });
+          const [o, credit, verified, known] = await Promise.all([code ? friendOffer(env, code, phone) : null, phone ? creditBalance(env, phone) : 0, phone ? recentlyVerified(env, phone) : false, phone ? import('./last-buyer.js').then((m) => m.knownBuyer(env, phone)) : null]);
+          res = json({ ok: true, ref: o?.ok ? o.amount : 0, ref_ok: !!o?.ok, name: o?.name || '', note: code && o && !o.ok ? o.why : '', credit, verified, known: !!known, otp: otpOn(env) });
+        }
+      }
+      /* Build 095: a returning shopper's last address, only with the right WhatsApp code (lib/last-buyer.js) */
+      else if (path === '/api/buyer/last' && req.method === 'POST') {
+        if (!(await rateLimit(env, 'buy:' + ((req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'x'), 30))) res = json({ ok: false, error: 'Too many attempts' }, 429);
+        else {
+          const b = await req.json().catch(() => ({})), phone = cleanPhone(b.phone);
+          if (!phone) res = json({ ok: false, error: 'Enter a valid 10-digit mobile number' });
+          else {
+            const v = await checkOtp(env, phone, String(b.otp || ''));
+            res = v.ok ? json({ ok: true, buyer: await import('./last-buyer.js').then((m) => m.lastBuyer(env, phone)).catch(() => null) })
+              : json({ ok: false, otp_invalid: true, expired: !!v.expired, error: v.error });
+          }
         }
       }
       /* Build 058: claim store credit with the WhatsApp code (the same code then covers the COD confirmation) */
