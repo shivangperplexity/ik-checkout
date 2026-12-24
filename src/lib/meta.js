@@ -111,9 +111,24 @@ export async function recordCapi(env, eventId, res) {
 }
 
 /**
- * ConfirmedPurchase (Nov 2026): the purchases that are real commitments, for Meta to optimise on instead of every COD
- * placement (unconfirmed COD came back 77% of the time): paid online, an advance paid, COD verified with the WhatsApp
- * code at checkout, or COD confirmed with YES on WhatsApp. One server event per order (event_id cp_<order id>), dated
+ * 24 Dec 2026 (owner): Meta hears about an order only once it is a real commitment. SQL condition on `orders`:
+ *   - paid online, an advance paid, converted to prepaid, or COD verified with the WhatsApp code at checkout, or
+ *   - COD where the customer tapped Confirm on the WhatsApp order check (or "keep my order", or confirmed / corrected the address there).
+ * orders.confirmed_at can NOT be used: it is set at checkout for every COD order, so every COD order used to count.
+ * (14 days to 24 Dec: 51% of confirmed COD parcels were delivered, 31% of the others.)
+ * Settings: meta.confirm_only = false brings back "every order counts".
+ */
+export function committed(env, since) {
+  if (env.SETTINGS?.meta?.confirm_only === false) return 'TRUE';
+  return `(method='prepaid' OR COALESCE(advance_paise,0)>0 OR converted_at IS NOT NULL OR otp_at IS NOT NULL
+      OR order_name IN (SELECT m.order_name FROM messages m WHERE m.direction='in' AND m.ts > ${Math.floor(Number(since) || 0)} AND m.order_name IS NOT NULL AND (
+        (m.template IN ('OC_OK','CONFIRM') AND m.status IN ('confirmed','already-confirmed')) OR (m.template='OC_KEEP' AND m.status='kept')
+        OR (m.template='ADDR_OK' AND m.status='address-confirmed') OR (m.template='form' AND m.status='address-updated'))))`;
+}
+
+/**
+ * ConfirmedPurchase (Nov 2026): the purchases that are real commitments (committed() above), for Meta to optimise on
+ * instead of every COD placement. One server event per order (event_id cp_<order id>), dated
  * when the order was placed so it is attributed to the same ad click. Sent by the cron within minutes.
  * In Events Manager create a custom conversion on this event and optimise the sales campaigns for it.
  */
@@ -123,7 +138,7 @@ export async function confirmedSweep(env, { max = 25 } = {}) {
   if (!c.pixelId || !c.token) return { skipped: 'no pixel' };
   const t = Math.floor(Date.now() / 1000);
   const rows = (await env.DB.prepare(`SELECT * FROM orders WHERE cp_at IS NULL AND order_name IS NOT NULL AND created_at > ? AND status IN ('placed','paid')
-      AND ((method='prepaid' AND status='paid') OR COALESCE(advance_paise,0)>0 OR converted_at IS NOT NULL OR otp_at IS NOT NULL OR confirmed_at IS NOT NULL)
+      AND ${committed(env, t - WEEK)}
       ORDER BY created_at LIMIT ?`).bind(t - WEEK, max).all()).results;
   const out = { sent: 0, failed: 0 };
   for (const r of rows) {
@@ -224,6 +239,8 @@ export async function resendDue(env, opts = {}) {
   const { results } = await env.DB.prepare(`SELECT * FROM orders WHERE ${LIVE} AND created_at>? ORDER BY created_at DESC LIMIT 2000`).bind(since).all();
   return results.filter((r) => {
     if (!includeCancelled && r.status === 'cancelled') return false;
+    /* a GoKwik order not sent yet is waiting for the customer to confirm: gkCapiSweep sends it then */
+    if (!r.capi_at && String(r.idem || '').startsWith('shop-')) return false;
     const sentTo = r.capi_pixel || (r.capi_at ? '' : base);
     if (sentTo !== c.pixelId) return true;
     return r.capi_at && r.capi_ok === false && (opts.anyTries || Number(r.capi_tries || 0) < 4);

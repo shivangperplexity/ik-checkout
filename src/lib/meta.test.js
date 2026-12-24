@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sendPurchase, metaCfg, resendDue, resendPurchases, capiStats, fbcOf } from './meta.js';
+import { sendPurchase, metaCfg, resendDue, resendPurchases, capiStats, fbcOf, committed, confirmedSweep } from './meta.js';
+import { gkCapiSweep } from './shopify-import.js';
 
 const NOW = Math.floor(Date.now() / 1000);
 const fakeDb = (rows, log = []) => ({
@@ -79,4 +80,21 @@ test('stats per day and the click id helper', async () => {
   assert.deepEqual(s.errors, [{ error: 'bad token', n: 1 }]);
   assert.equal(fbcOf('', 'abc', 5), 'fb.1.5.abc');
   assert.equal(metaCfg({ META_PIXEL_ID: '1', SETTINGS: { meta: { browser: false } } }).browser, false);
+});
+
+test('Meta hears about COD only after the WhatsApp confirm: both events use committed(), never confirmed_at', async () => {
+  const sqls = [];
+  const db = { prepare(sql) { sqls.push(sql); const st = { bind: () => st, all: async () => ({ results: [] }), run: async () => ({}), first: async () => null }; return st; } };
+  const env = { META_PIXEL_ID: '111', META_CAPI_TOKEN: 't', DB: db };
+  await confirmedSweep(env); await gkCapiSweep(env);
+  const picks = sqls.filter((x) => /^SELECT \* FROM orders/.test(x));
+  assert.equal(picks.length, 2);
+  for (const q of picks) { assert.ok(!/confirmed_at/.test(q)); assert.match(q, /'OC_OK'/); assert.match(q, /m\.direction='in'/); assert.match(q, /method='prepaid'/); }
+  assert.equal(committed({ SETTINGS: { meta: { confirm_only: false } } }, 1), 'TRUE');
+});
+
+test('an unconfirmed GoKwik order is not pushed through the re-send path', async () => {
+  const rows = [order({ n: 1, idem: 'shop-1' }), order({ n: 2, idem: 'shop-2', capi_at: NOW, capi_ok: false, capi_pixel: '999', capi_tries: 1 })];
+  const env = { META_PIXEL_ID: '111', META_CAPI_TOKEN: 't', SETTINGS: { meta: { pixel_id: '999' } }, DB: fakeDb(rows) };
+  assert.deepEqual((await resendDue(env)).map((r) => r.order_name), ['#2']);
 });

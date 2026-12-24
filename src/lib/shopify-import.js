@@ -100,6 +100,7 @@ async function notifyOnce(env, o, { partial, paidNow }) {
  * event is switched off; this sends one server Purchase per imported order instead, with phone, email, name, city,
  * state, pincode, the shopper's IP + browser (GoKwik puts them on the order), and fbc when a session from the same IP
  * came in on an ad click. event_id gk_<order id>, dated at the order time. Cron runs it; Meta takes up to 7 days back.
+ * 24 Dec 2026 (owner): only once the customer has confirmed on WhatsApp or paid (meta.js committed()).
  */
 export async function gkCapiSweep(env, { max = 40 } = {}) {
   if (!env.DB) return { skipped: 'no db' };
@@ -109,7 +110,7 @@ export async function gkCapiSweep(env, { max = 40 } = {}) {
   await env.DB.prepare('ALTER TABLE orders ADD COLUMN IF NOT EXISTS page_url TEXT').run().catch(() => {});
   const t = now();
   const rows = (await env.DB.prepare(`SELECT * FROM orders WHERE idem LIKE 'shop-%' AND capi_at IS NULL AND order_name IS NOT NULL AND status IN ('placed','paid')
-      AND created_at > ? AND created_at < ? ORDER BY created_at LIMIT ?`).bind(t - 7 * 86400 + 3600, t - 180, max).all()).results || [];
+      AND created_at > ? AND created_at < ? AND ${M.committed(env, t - 7 * 86400)} ORDER BY created_at LIMIT ?`).bind(t - 7 * 86400 + 3600, t - 180, max).all()).results || [];
   const out = { sent: 0, failed: 0, errors: [] };
   for (const r of rows) {
     const eventId = 'gk_' + r.order_id;
