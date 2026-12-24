@@ -29,6 +29,9 @@ const MAX_PER_RUN = 30;
 const WINDOW_DAYS = 20;
 const TRANSIT_GAP = 6 * 3600;      // "in transit" goes out at least this long after "picked up"
 /* Reasons that mean the customer did not want it: no "we'll re-attempt" message for these. */
+/** Out for delivery with Delhivery: same variables as ship_out_for_delivery plus how to reach the delivery boy. Used once Meta approves it. */
+export const DLV_OFD = 'ship_ofd_delhivery_v1';
+
 export const REFUSED = /refus|reject|code verified|otp|cancel|not interested|don'?t want|do not want/i;
 
 const parseTime = (s) => { const t = Date.parse(String(s || '').replace(' ', 'T') + '+05:30'); return Number.isNaN(t) ? 0 : Math.floor(t / 1000); };
@@ -167,6 +170,9 @@ export async function shipUpdates(env) {
       }
       /* 15 Dec 2026 (owner): no ik-checkout.vercel.app link in WhatsApp; the failed-delivery message has buttons instead */
       const vars = { name: r.first_name || 'there', order: r.order_name, courier: String(courier || tr.courier_name || 'our courier').replace(/\s+(Surface|Air)$/i, ''), edd: fmtEdd(tr.edd), location: c.city || 'a courier hub', track: (await (await import('./self-cancel.js')).trackLink(env, r.order_id)) || url || r.status_url || '' };
+      /* 24 Dec 2026 (owner): a Delhivery parcel gets Delhivery's own tracking page; there the customer can log in and see the delivery boy's number */
+      const dlv = awb && /delhivery/i.test(vars.courier);
+      if (dlv) { const { delhiveryTrackUrl } = await import('./shipprime.js'); vars.track = delhiveryTrackUrl(awb); }
       /* automatic NDR rules (lib/ndr-rules.js) decide whether the customer is asked; off = refused ones are not */
       const failReason = c.stage === 'failed' ? (/[a-z]{4,}/i.test(c.reason || '') ? c.reason : `${c.reason || ''} ${(ndr || {})[awb] || ''}`).trim() : '';
       if (failReason) await env.DB.prepare('UPDATE shipments SET ndr_reason=? WHERE awb=?').bind(failReason.slice(0, 300), String(awb)).run().catch(() => {});
@@ -187,7 +193,7 @@ export async function shipUpdates(env) {
           }
           const key = { picked: 'ship_picked', transit: 'ship_transit', ofd: 'ship_ofd', failed: 'ship_failed' }[what];
           if (!triggerConfig(env, key).enabled) { sent = mark(sent, what, c); continue; }
-          const res = await fireTrigger(env, key, { to: r.phone, vars, orderName: r.order_name });
+          const res = await fireTrigger(env, key, { to: r.phone, vars, orderName: r.order_name, template: dlv && key === 'ship_ofd' ? DLV_OFD : '' });
           if (!res.ok && !res.skipped) continue; /* failed send: try again next run */
           sentN++;
         }

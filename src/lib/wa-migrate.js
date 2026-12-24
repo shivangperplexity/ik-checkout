@@ -112,3 +112,30 @@ export async function editTemplate(env, { appId, id, tpl, sampleImage }) {
   }
   return g(env, String(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ components }) });
 }
+
+/** Copy named templates (with a picture or video on top) into our own account, old Vercel links changed to the new address. */
+export async function copyNamed(env, { from, to, names }) {
+  const { appId } = { appId: String(((await g(env, `debug_token?input_token=${encodeURIComponent(env.WA_TOKEN)}`)).data || {}).app_id || '') };
+  const src = ((await g(env, `${from}/message_templates?fields=name,language,category,status,parameter_format,components&limit=250`)).data || []).filter((t) => t.status === 'APPROVED' && names.includes(t.name));
+  const have = new Set(((await g(env, `${to}/message_templates?fields=name&limit=250`)).data || []).map((t) => t.name)), done = [];
+  for (const t of src.slice(0, 12)) {
+    if (have.has(t.name)) { done.push({ name: t.name, status: 'already there' }); continue; }
+    try {
+      const components = JSON.parse(JSON.stringify(t.components || []).replaceAll('ik-checkout.vercel.app', 'app.inkkulture.in'));
+      for (const x of components) if (x.type === 'HEADER' && (x.format === 'IMAGE' || x.format === 'VIDEO')) x.example = { header_handle: [await imageHandle(env, appId, x.example?.header_handle?.[0])] };
+      const r = await g(env, `${to}/message_templates`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: t.name, language: t.language, category: t.category, components, ...(t.parameter_format ? { parameter_format: t.parameter_format } : {}) }) });
+      done.push({ name: t.name, status: r.status || 'PENDING' });
+    } catch (e) { done.push({ name: t.name, status: 'FAILED', error: String(e.message).slice(0, 160) }); }
+  }
+  return { done };
+}
+
+/** Delete templates that Meta rejected (so the same name can be sent again). Anything not REJECTED is left alone. */
+export async function deleteRejected(env, { waba, names }) {
+  const rows = ((await g(env, `${waba}/message_templates?fields=id,name,status&limit=250`)).data || []).filter((t) => names.includes(t.name)), done = [];
+  for (const t of rows) {
+    if (t.status !== 'REJECTED') { done.push({ name: t.name, kept: t.status }); continue; }
+    try { await g(env, `${waba}/message_templates?hsm_id=${t.id}&name=${encodeURIComponent(t.name)}`, { method: 'DELETE' }); done.push({ name: t.name, deleted: true }); } catch (e) { done.push({ name: t.name, error: String(e.message).slice(0, 160) }); }
+  }
+  return { done };
+}

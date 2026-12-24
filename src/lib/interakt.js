@@ -12,10 +12,15 @@
  */
 const API = 'https://api.interakt.ai/v1/public/message/';
 let CFG = { key: '' };
+/* Our own Meta account (Dec 2026: 131042 came from Meta billing the wrong one of three accounts on this number).
+   wa.own_account = the account to bill; templates named in wa.own_ready (approved there, kept fresh by refreshOwnReady)
+   go straight to Meta, the rest through Interakt. wa.own_account empty = everything as before. */
+let OWN = { id: '', ready: new Set() };
 
 /** Called by settings.js whenever settings load. */
 export function configureInterakt(s) {
   const w = s?.wa || {};
+  OWN = { id: /^\d{8,20}$/.test(String(w.own_account || '')) ? String(w.own_account) : '', ready: new Set(Array.isArray(w.own_ready) ? w.own_ready : []) };
   CFG = { key: w.transport === 'interakt' ? String(w.interakt_key || '').trim() : '', all: !!w.interakt_all, alias: w.interakt_alias || {} };
 }
 export const interaktOn = () => !!CFG.key;
@@ -69,6 +74,22 @@ export function toInterakt(b) {
   return null;
 }
 
+/** Should this message be billed to our own account? Templates only when approved there. */
+export const ownSend = (b) => !!OWN.id && b?.messaging_product === 'whatsapp' && b.type === 'template' && OWN.ready.has(b.template?.name);
+
+/** Every 5-minute run: which templates are approved in our own account right now. */
+export async function refreshOwnReady(env) {
+  const row = await env.DB.prepare("SELECT v FROM settings WHERE k='wa'").first(); if (!row) return { skipped: 'no settings' };
+  const w = JSON.parse(row.v || '{}'); if (!w.own_account || !env.WA_TOKEN) return { skipped: 'off' };
+  const res = await realFetch(`https://graph.facebook.com/v21.0/${w.own_account}/message_templates?fields=name,status&limit=250`, { headers: { Authorization: `Bearer ${env.WA_TOKEN}` } });
+  const j = await res.json().catch(() => ({})); if (!res.ok || !Array.isArray(j.data)) throw new Error(j.error?.message || 'HTTP ' + res.status);
+  const ready = j.data.filter((t) => t.status === 'APPROVED').map((t) => t.name).sort();
+  if (JSON.stringify(ready) === JSON.stringify(w.own_ready || [])) return { ready: ready.length };
+  /* only this one field is written, so a change made in the dashboard at the same moment is not lost */
+  await env.DB.prepare("UPDATE settings SET v = jsonb_set(v::jsonb, '{own_ready}', ?::jsonb)::text WHERE k='wa'").bind(JSON.stringify(ready)).run();
+  return { ready: ready.length, changed: true };
+}
+
 async function sendInterakt(body) {
   const ib = toInterakt(body);
   if (!ib) return new Response(JSON.stringify({ error: { code: 400, message: 'Interakt: message type ' + body.type + ' is not supported' } }), { status: 400, headers: { 'Content-Type': 'application/json' } });
@@ -88,7 +109,7 @@ if (!globalThis.__ikInteraktPatched) {
   globalThis.__ikInteraktPatched = true;
   globalThis.fetch = async function (input, init) {
     try {
-      if (CFG.key) {
+      if (CFG.key || OWN.id) {
         const url = typeof input === 'string' ? input : input?.url || String(input);
         const method = String(init?.method || input?.method || 'GET').toUpperCase();
         if (method === 'POST' && /^https:\/\/graph\.facebook\.com\/v[\d.]+\/\d+\/messages\b/.test(url)) {
@@ -96,6 +117,15 @@ if (!globalThis.__ikInteraktPatched) {
           /* Only templates go through Interakt (they need Interakt's credit line). Replies inside the customer's 24h window
              (text, buttons, media) go straight to Meta: customers' messages reach us from Meta, not Interakt, so Interakt
              refuses them ("Customer has not messaged within last 24 hours"); service replies are free at Meta. */
+          /* Interakt off: every message (templates, replies in the 24 h window, buttons, photos) is ours, straight from Meta */
+          if (ownSend(body) || (OWN.id && !CFG.key && body?.messaging_product === 'whatsapp' && body.type)) {
+            const res = await realFetch(input, { ...init, body: JSON.stringify({ ...body, messaging_account_id: OWN.id }) });
+            if (res.ok || !CFG.key) return res;
+            const why = (await res.clone().json().catch(() => ({}))).error?.message || res.status;   /* refused at once: nothing was sent, so Interakt may */
+            console.error('own account refused', body.template?.name, why);
+            return sendInterakt(body);
+          }
+          if (!CFG.key) return realFetch(input, init);
           if (body?.messaging_product === 'whatsapp' && body.type === 'template' && !CFG.all) return sendInterakt(body);
           if (body?.messaging_product === 'whatsapp' && CFG.all && body.status !== 'read') return sendInterakt(body);
         }

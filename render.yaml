@@ -7,7 +7,7 @@ services:
     runtime: node
     region: singapore
     plan: 0.5c-512mb
-    branch: render-host
+    branch: main
     rootDir: src
     buildCommand: npm ci --omit=dev
     startCommand: node --max-old-space-size=384 host/server.js

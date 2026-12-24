@@ -50,6 +50,10 @@ export function clientIp(h, socketIp = '') {
    written into a database that is about to be replaced. Opens by itself when the copy is done. */
 let holding = process.env.HOLD === '1';
 export const isHolding = () => holding;
+/* who still uses the old Vercel address: path counts, printed every 10 minutes (no query, codes left out) */
+const old = new Map();
+const oldUse = (p) => { const k = p.startsWith('/api/') ? p.slice(0, 60) : '/' + p.split('/')[1]; old.set(k, (old.get(k) || 0) + 1); };
+setInterval(() => { if (old.size) { console.log('old address used:', [...old].sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, n]) => `${k} ${n}`).join(', ')); old.clear(); } }, 600000).unref();
 const isData = (p) => p.startsWith('/api/') || /^\/(c|review)\//.test(p);
 
 const cache = new Map();
@@ -117,6 +121,7 @@ export const server = http.createServer(async (req, res) => {
     const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
     const url = new URL(req.url, 'https://' + host);
     let p; try { p = decodeURIComponent(url.pathname); } catch { p = url.pathname; }
+    if (host === 'ik-checkout.vercel.app') oldUse(p);
     if (holding && isData(p)) {
       const health = p === '/api/health';
       res.writeHead(health ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(health ? {} : { 'Retry-After': '120' }) });
@@ -136,10 +141,22 @@ export const server = http.createServer(async (req, res) => {
 
 /* ---------- timers ---------- */
 const busy = {};
+let timerDb;
+/** True for exactly one server per route and minute (row in msg_once). If the database does not answer: false, no round. */
+export async function mine(route, minute, db) {
+  try {
+    timerDb ||= db || (await import('../lib/db.js')).makeDb(process.env);
+    const r = await (db || timerDb).prepare('INSERT INTO msg_once (k, at) VALUES (?, ?) ON CONFLICT (k) DO NOTHING RETURNING k').bind(`timer:${route}:${minute}`, Math.floor(Date.now() / 1000)).first();
+    if (r && minute % 60 === 0) await (db || timerDb).prepare("DELETE FROM msg_once WHERE k LIKE 'timer:%' AND at < ?").bind(Math.floor(Date.now() / 1000) - 7200).run();
+    return !!r;
+  } catch (e) { console.error('timer lock', route, e?.message || e); return false; }
+}
 async function tick(route, limit) {
   if (busy[route] && Date.now() - busy[route] < limit) return;
   const t = busy[route] = Date.now();
   try {
+    /* while a new version starts, the old one still runs for a minute: only one of them may do this minute's round */
+    if (!(await mine(route, Math.floor(t / 60000)))) return;
     const r = await app.fetch(new Request('https://localhost' + route, { headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` } }));
     await r.text();
     if (!r.ok) console.error('timer', route, r.status);

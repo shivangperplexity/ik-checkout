@@ -35,6 +35,31 @@ export async function handleAgent(req, env) {
   if (!(await claim(env, 'agent:' + s, 900))) return json({ ok: false, error: 'already used' }, 409);
   let args = {};
   try { args = p ? JSON.parse(unb64(p)) : {}; } catch { return json({ ok: false, error: 'bad args' }, 400); }
+  /* WhatsApp accounts: act=own_account_set {id, transport?: 'meta'|'interakt', waba?}. id = our own account to bill ("" = none);
+     transport 'meta' = nothing goes through Interakt; waba = the account whose templates are used. Interakt's keys stay saved. */
+  if (a === 'own_account_set') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    const id = String(args.id || ''), num = /^\d{8,20}$/;
+    if ((id && !num.test(id)) || (args.waba && !num.test(String(args.waba))) || (args.transport && !['meta', 'interakt'].includes(args.transport))) return json({ ok: false, error: 'bad values' }, 400);
+    const put = { own_account: id, ...(args.transport ? { transport: args.transport } : {}), ...(args.waba ? { waba_id: String(args.waba) } : {}) };
+    await env.DB.prepare("UPDATE settings SET v = (v::jsonb || ?::jsonb)::text WHERE k='wa'").bind(JSON.stringify(put)).run();
+    const { refreshOwnReady } = await import('./interakt.js');
+    try { return json({ ok: true, set: put, ...(await refreshOwnReady(env)) }); } catch (e) { return json({ ok: false, set: put, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
+  /* a rejected template of ours can only be sent again under its name after it is deleted; approved ones are never touched */
+  if (a === 'own_tpl_delete_rejected') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    try { const { deleteRejected } = await import('./wa-migrate.js'); return json({ ok: true, ...(await deleteRejected(env, { waba: String(args.waba).replace(/\D/g, ''), names: (args.names || []).map(String) })) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
+  if (a === 'own_tpl_copy') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    try { const { copyNamed } = await import('./wa-migrate.js'); return json({ ok: true, ...(await copyNamed(env, { from: String(args.from).replace(/\D/g, ''), to: String(args.to).replace(/\D/g, ''), names: (args.names || []).map(String) })) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
+  if (a === 'hooks_status' || a === 'hooks_move') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    const h = await import('./hook-move.js');
+    try { return json({ ok: true, ...(a === 'hooks_move' ? await h.hooksMove(env) : await h.hooksStatus(env)) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
   const { runAction } = await import('./admin.js');
   try { return json({ ok: true, ...(await runAction(env, a, args)) }); } catch (e) { return json({ ok: false, error: String(e.message || e) }, 200); }
 }
