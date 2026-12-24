@@ -1,7 +1,7 @@
 import { corsHeaders, allowedOrigins, json, cleanPhone, stateCode } from './util.js';
 import { isCollab, COLLAB_TAG } from './collab.js';
 import { cameFromAd } from './attribution.js';
-import { loadLines, splitSoldOut, createDraft, completeDraft, addTags, removeTags, cancelOrder, createPartialOrder } from './shopify.js';
+import { loadLines, splitSoldOut, createDraft, completeDraft, addTags, removeTags, cancelOrder, createPartialOrder, ALT_PHONE_KEY } from './shopify.js';
 import { decide, quoteFlag, reasonText } from './partial-cod.js';
 import { priceCart, quoteBoth, rupees, pricingCfg } from './pricing.js';
 import { sendOtp, checkOtp, otpOn, otpStatus, otpDelivery, recentlyVerified, waDown } from './cod-otp.js';
@@ -150,7 +150,9 @@ function validateBuyer(b, env = {}) {
   /* Build 036 theme sends first_name / last_name (Shopify's field set) as well as the joined name. */
   let firstName = String(b.first_name || '').trim(), lastName = String(b.last_name || '').trim();
   if (!firstName) { const [f, ...rest] = name.split(' '); firstName = f; lastName = rest.join(' '); }
-  return { phone, firstName, lastName, pincode, address1, address2: String(b.address2 || '').trim().slice(0, 120), city, state, email: email || null,
+  /* Build 095: a second number for the delivery boy (optional); a wrong or repeated one is left out */
+  const alt = cleanPhone(b.alt_phone), altPhone = alt && alt !== phone ? alt : '';
+  return { phone, altPhone, firstName, lastName, pincode, address1, address2: String(b.address2 || '').trim().slice(0, 120), city, state, email: email || null,
     edd: String(b.edd || '').trim().slice(0, 40), newsOptIn: !!b.news };
 }
 
@@ -238,6 +240,9 @@ async function handleOrder(req, env, ctx) {
   /* Build 058: the code typed to claim store credit a moment ago is this number's proof; no second code for the order */
   const verified = otpOk || await recentlyVerified(env, buyer.phone).catch(() => false);
   if (method === 'cod' && !partial && !otpOk && verified) otpOk = true;
+  /* Build 095 (24 Dec 2026): Cash on delivery only with the WhatsApp code. The one way round it is the owner's own switch
+     (settings cod_otp.on = false, or wa_down while WhatsApp cannot send), so an outage is a decision, not a silent skip. */
+  if (method === 'cod' && !partial && !otpOk && otpOn(env)) return json({ ok: false, otp_required: true, error: 'Please enter the code we sent on WhatsApp to place a Cash on Delivery order, or pay online.' }, 403);
   const txnid = `IK${Date.now().toString(36)}${rand()}`.toUpperCase();
   const eventId = `ik_${txnid}`;
   const a = b.attribution || {};
@@ -257,6 +262,7 @@ async function handleOrder(req, env, ctx) {
     ...(partial ? [{ key: 'Advance paid online', value: '₹' + partial.advance / 100 }, { key: 'Collect on delivery', value: '₹' + (price.total - partial.advance) / 100 }, { key: 'Partial COD reason', value: partial.reasons.map(reasonText).join('; ').slice(0, 200) }] : []),
     ...(pp ? [{ key: 'Advance policy', value: 'Non-refundable if the buyer cancels or refuses the parcel (refunded if we cancel)' }] : []),
     ...(otpOk ? [{ key: 'COD verified', value: 'WhatsApp OTP at checkout' }] : []),
+    ...(buyer.altPhone ? [{ key: ALT_PHONE_KEY, value: buyer.altPhone }] : []),
     ...(price.ref ? [{ key: refBits.offer.kind === 'promo' ? 'Promo code' : refBits.offer.kind === 'creator' ? 'Creator code' : refBits.offer.kind === 'voucher' ? 'Creator voucher' : 'Referral code', value: `${refBits.offer.code} (₹${price.ref / 100} off)` }] : []),
     ...(!price.ref && a.ref ? [{ key: 'Code', value: String(a.ref).slice(0, 20) }] : []),
     ...(price.credit ? [{ key: 'Store credit used', value: '₹' + price.credit / 100 }] : []),
