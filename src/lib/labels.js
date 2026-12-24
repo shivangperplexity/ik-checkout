@@ -22,6 +22,9 @@ export async function labelPdf(env, orderId) {
   const id = String(orderId || '');
   const rec = await env.DB.prepare("SELECT * FROM shipments WHERE order_id=? AND awb IS NOT NULL AND awb<>'' AND COALESCE(status,'')<>'cancelled'").bind(id).first();
   if (!rec) throw new Error('not booked with Shiprocket, or its shipment was cancelled');
+  /* the shopper's second number, if one was given at checkout; the label never waits on it */
+  const { addAltPhone } = await import('./sp-label.js');
+  const alt = await import('./shopify.js').then((m) => m.orderAltPhone(env, id)).catch(() => '');
   if (rec.provider === 'shipprime') {
     /* ShipPrime: "Shipped By" shows the brand, whatever name the booking carried */
     const { rebrandShipper, designSpLabel } = await import('./sp-label.js');
@@ -29,15 +32,15 @@ export async function labelPdf(env, orderId) {
     try {
       const { packingItems } = await import('./shopify.js');
       const it = (await packingItems(env, [id]).catch(() => ({})))[id];
-      return await designSpLabel(raw, { items: it?.items || [] });
-    } catch (e) { console.error('shipprime label design', id, e.message); return rebrandShipper(raw); }
+      return await designSpLabel(raw, { items: it?.items || [], alt });
+    } catch (e) { console.error('shipprime label design', id, e.message); return addAltPhone(await rebrandShipper(raw), alt); }
   }
-  try { return await download(await ensureLabel(env, rec)); }
+  try { return await addAltPhone(await download(await ensureLabel(env, rec)), alt); }
   catch (first) {
     if (!rec.sr_shipment_id) throw first;
     const url = await ensureLabel(env, rec, true);
     const buf = await download(url);
     if (url && url !== rec.label_url) await env.DB.prepare('UPDATE shipments SET label_url=?, updated_at=? WHERE order_id=?').bind(url, now(), id).run();
-    return buf;
+    return addAltPhone(buf, alt);
   }
 }

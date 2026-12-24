@@ -429,7 +429,7 @@ export async function bookShipment(env, order, row, { pickOption, allowNever = f
       billing_customer_name: first, billing_last_name: last || '', billing_address: a.address1 || '', billing_address_2: a.address2 || '',
       billing_city: a.city || row.city || '', billing_pincode: plan.pin, billing_state: a.province || '', billing_country: 'India',
       billing_email: order.email || row.email || s.sr_fallback_email || '', billing_phone: digits10(a.phone) || digits10(row.phone),
-      ...(a.altPhone ? { billing_alternate_phone: a.altPhone } : {}), /* also on address line 2, see withAltPhone */
+      ...(a.altPhone ? { billing_alternate_phone: a.altPhone } : {}),
       shipping_is_billing: true,
       order_items: srItems(order.items),
       payment_method: plan.cod ? 'COD' : 'Prepaid', shipping_charges: 0, giftwrap_charges: 0, transaction_charges: 0, total_discount: 0,
