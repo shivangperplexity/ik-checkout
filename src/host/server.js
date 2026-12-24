@@ -45,6 +45,13 @@ export function clientIp(h, socketIp = '') {
   return list[0] || String(socketIp).replace(/^::ffff:/, '');
 }
 
+/* HOLD=1: requests are arriving here, but the final copy of the database is not in yet. Everything that would read or
+   write data gets "try again in 2 minutes" (WhatsApp, GoKwik and couriers send again by themselves), so nothing is
+   written into a database that is about to be replaced. Opens by itself when the copy is done. */
+let holding = process.env.HOLD === '1';
+export const isHolding = () => holding;
+const isData = (p) => p.startsWith('/api/') || /^\/(c|review)\//.test(p);
+
 const cache = new Map();
 async function file(name) {
   const full = path.join(PUB, path.normalize(name));
@@ -110,6 +117,11 @@ export const server = http.createServer(async (req, res) => {
     const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
     const url = new URL(req.url, 'https://' + host);
     let p; try { p = decodeURIComponent(url.pathname); } catch { p = url.pathname; }
+    if (holding && isData(p)) {
+      const health = p === '/api/health';
+      res.writeHead(health ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(health ? {} : { 'Retry-After': '120' }) });
+      return res.end(health ? '{"ok":true,"hold":true}' : '{"ok":false,"error":"Updating for a few minutes, please try again"}');
+    }
     if (p === '/collab') { res.writeHead(307, { Location: 'https://www.inkkulture.in/pages/collab' + url.search }); return res.end(); }
     if (p === '/' && host === 'app.codwing.com') { url.pathname = '/api/cw/app'; return await toApp(req, res, url); }
     if (p.startsWith('/api/') || /^\/(c|review)\/[A-Za-z0-9]+\/?$/.test(p)) return await toApp(req, res, url);
@@ -134,6 +146,7 @@ async function tick(route, limit) {
   } catch (e) { console.error('timer', route, e?.message || e); } finally { if (busy[route] === t) busy[route] = 0; }
 }
 export function startTimers() {
+  if (holding) { console.log('timers are OFF (HOLD=1)'); return false; }
   if (process.env.CRON_ON !== '1' || !process.env.CRON_SECRET) { console.log('timers are OFF (CRON_ON is not 1)'); return false; }
   const next = () => setTimeout(() => {
     next();
@@ -155,13 +168,14 @@ export async function copyOnce(env = process.env) {
   const { default: pg } = await import('pg');
   const mark = async (fn) => { const c = new pg.Client({ connectionString: env.DATABASE_URL }); await c.connect(); try { return await fn(c); } finally { await c.end(); } };
   const done = await mark(async (c) => (await c.query("SELECT v FROM schema_meta WHERE k='copied'")).rows[0]?.v).catch(() => null);
-  if (done === word) { console.log('copy: already done for', word); return 'done before'; }
+  if (done === word) { if (holding && word.startsWith('replace')) { holding = false; console.log('hold: open'); } console.log('copy: already done for', word); return 'done before'; }
   const { spawn } = await import('node:child_process');
   console.log('copy: started');
   const code = await new Promise((ok) => spawn(process.execPath, [path.join(HERE, '..', 'tools', 'copy-db.mjs'), ...(word.startsWith('replace') ? ['--replace'] : [])], { stdio: 'inherit', env }).on('close', ok));
-  if (code !== 0) { console.error('copy: FAILED, nothing was changed here'); return 'failed'; }
+  if (code !== 0) { console.error('copy: FAILED, run it again with a new word'); return 'failed'; }
   await mark((c) => c.query("INSERT INTO schema_meta (k, v, at) VALUES ('copied', $1, $2) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, at=EXCLUDED.at", [word, Math.floor(Date.now() / 1000)]));
   console.log('copy: finished');
+  if (holding) { holding = false; console.log('hold: open'); }
   return 'copied';
 }
 

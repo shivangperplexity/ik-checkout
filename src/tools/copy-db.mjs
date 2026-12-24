@@ -16,8 +16,9 @@ const tables = (await a.query("SELECT c.oid, c.relname t FROM pg_class c JOIN pg
 const has = (await b.query("SELECT to_regclass('public.orders') r")).rows[0].r;
 if (has && !replace && Number((await b.query('SELECT count(*) n FROM orders')).rows[0].n) > 0) { console.error('The target already has orders. Use --replace to overwrite it.'); process.exit(1); }
 try {
+  /* the old copy goes first, on its own: keeping both until the end could fill the small disk */
+  await b.query('BEGIN'); await b.query('DROP SCHEMA public CASCADE'); await b.query('CREATE SCHEMA public'); await b.query('COMMIT');
   await b.query('BEGIN');
-  await b.query('DROP SCHEMA public CASCADE'); await b.query('CREATE SCHEMA public');
   for (const x of (await a.query("SELECT e.extname FROM pg_extension e WHERE extname NOT IN ('plpgsql','neon')")).rows) await b.query(`CREATE EXTENSION IF NOT EXISTS ${qi(x.extname)}`);
   const seqs = (await a.query("SELECT sequencename s, data_type::text dt, start_value sv, increment_by inc, last_value lv FROM pg_sequences WHERE schemaname='public'")).rows;
   for (const s of seqs) { await b.query(`CREATE SEQUENCE public.${qi(s.s)} AS ${s.dt} INCREMENT BY ${s.inc} START WITH ${s.sv}`); if (s.lv != null) await b.query('SELECT setval($1::regclass, $2::bigint, true)', ['public.' + qi(s.s), s.lv]); }
@@ -40,5 +41,5 @@ try {
   if (bad.length) throw new Error('counts differ: ' + bad.join(', '));
   await b.query('COMMIT'); await b.query('ANALYZE');
   console.log(`DONE: ${tables.length} tables, ${rows} rows, all counts match`);
-} catch (e) { await b.query('ROLLBACK').catch(() => {}); console.error('STOPPED, target left as it was:', e.message); process.exitCode = 1; }
+} catch (e) { await b.query('ROLLBACK').catch(() => {}); console.error('STOPPED, the target is empty now, run it again:', e.message); process.exitCode = 1; }
 await a.query('ROLLBACK').catch(() => {}); await a.end(); await b.end();
