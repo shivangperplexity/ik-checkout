@@ -28,6 +28,9 @@ export function pricingCfg(env, body) {
   return { v2: true, prepaidPct: pct, prepaidFlat: r(c.prepaid_flat, 50), codFee: r(c.cod_fee, 29), shippingFee: r(c.ship_fee, 0), freeShippingAbove: r(c.free_ship_above, 0) };
 }
 
+/** Partial COD (25 Dec 2026, owner): the design price with free delivery and no COD fee; the 10% off is for full online payment only. */
+export const priceParts = (lines, cfg = {}) => priceCart(lines, 'prepaid', { ...cfg, prepaidPct: 0, prepaidFlat: 0 });
+
 export function quoteBoth(lines, cfg = {}) {
   return { cod: priceCart(lines, 'cod', cfg), prepaid: priceCart(lines, 'prepaid', cfg) };
 }

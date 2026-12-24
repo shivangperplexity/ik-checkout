@@ -41,3 +41,9 @@ test('pay online from the track page: Razorpay opens for the checkout\'s own onl
   assert.equal(row.paid_paise, 69900);
   assert.equal((await call({ op: 'paid', razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: sig })).state, 'paid');
 });
+
+test('Partial COD: free delivery, no COD fee, and no 10% off (that is for full online payment)', async () => {
+  const { priceParts, quoteBoth, pricingCfg } = await import('./pricing.js');
+  const cfg = pricingCfg({ SETTINGS: { checkout: { cod_fee: 51 } } }, { pv: 2 }), lines = [{ unit: 44400, qty: 1, productType: 'x' }], q = quoteBoth(lines, cfg);
+  assert.deepEqual([q.prepaid.total, priceParts(lines, cfg).total, q.cod.total], [39400, 44400, 49500]);
+});
