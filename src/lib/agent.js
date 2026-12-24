@@ -35,6 +35,18 @@ export async function handleAgent(req, env) {
   if (!(await claim(env, 'agent:' + s, 900))) return json({ ok: false, error: 'already used' }, 409);
   let args = {};
   try { args = p ? JSON.parse(unb64(p)) : {}; } catch { return json({ ok: false, error: 'bad args' }, 400); }
+  /* which account pays for template messages: our own (digits) or none ("" = all through Interakt again) */
+  if (a === 'own_account_set') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    const id = String(args.id || ''); if (id && !/^\d{8,20}$/.test(id)) return json({ ok: false, error: 'bad id' }, 400);
+    await env.DB.prepare("UPDATE settings SET v = jsonb_set(v::jsonb, '{own_account}', ?::jsonb)::text WHERE k='wa'").bind(JSON.stringify(id)).run();
+    const { refreshOwnReady } = await import('./interakt.js');
+    try { return json({ ok: true, own_account: id, ...(await refreshOwnReady(env)) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
+  if (a === 'own_tpl_copy') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    try { const { copyNamed } = await import('./wa-migrate.js'); return json({ ok: true, ...(await copyNamed(env, { from: String(args.from).replace(/\D/g, ''), to: String(args.to).replace(/\D/g, ''), names: (args.names || []).map(String) })) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
   if (a === 'hooks_status' || a === 'hooks_move') {
     if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
     const h = await import('./hook-move.js');
