@@ -220,7 +220,9 @@ async function handleOrder(req, env, ctx) {
   const lines = await loadLines(env, raw, { cache: true }) /* reuses the fresh lookup splitSoldOut just made */;
   /* Same person, same tattoos again within 48 h (double tap, or ordering again after a WhatsApp code): don't make a
      second order. A new order that only repeats designs of an open one is refused with that order's number. */
-  if (env.DB) {
+  /* 24 Dec 2026 (owner): people may order as often as they like, so both checks are off. A double tap still makes one
+     order (same idem). Settings checkout.dup_check = true brings the checks back. */
+  if (env.DB && env.SETTINGS?.checkout?.dup_check === true) {
     try {
       const { sameItems } = await import('./dup-order.js');
       const recent = (await env.DB.prepare("SELECT order_name, contents_json FROM orders WHERE phone=? AND created_at>? AND status NOT IN ('cancelled','failed') AND order_name IS NOT NULL ORDER BY created_at DESC LIMIT 5").bind(buyer.phone, Math.floor(Date.now() / 1000) - 48 * 3600).all()).results;
