@@ -50,6 +50,7 @@ export function clientIp(h, socketIp = '') {
    written into a database that is about to be replaced. Opens by itself when the copy is done. */
 let holding = process.env.HOLD === '1';
 export const isHolding = () => holding;
+let seenVia = 0;
 const isData = (p) => p.startsWith('/api/') || /^\/(c|review)\//.test(p);
 
 const cache = new Map();
@@ -118,6 +119,7 @@ export const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'https://' + host);
     let p; try { p = decodeURIComponent(url.pathname); } catch { p = url.pathname; }
     if (holding && isData(p)) {
+      if (req.headers['x-vercel-id'] && seenVia++ < 3) console.log('via vercel:', host, Object.keys(req.headers).filter((k) => /^x-|forward|^cf-|^true/.test(k)).join(' '), '| list length', String(req.headers['x-forwarded-for'] || '').split(',').length);
       const health = p === '/api/health';
       res.writeHead(health ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(health ? {} : { 'Retry-After': '120' }) });
       return res.end(health ? '{"ok":true,"hold":true}' : '{"ok":false,"error":"Updating for a few minutes, please try again"}');
