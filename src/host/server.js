@@ -22,6 +22,15 @@ globalThis[Symbol.for('@vercel/request-context')] = { get: () => ({ waitUntil: k
 process.on('unhandledRejection', (e) => console.error('unhandledRejection', e?.message || e));
 process.on('uncaughtException', (e) => { console.error('uncaughtException', e); process.exit(1); });
 
+/* the app's keys come from the old host, encrypted, and are kept here (lib/env-move.js); before the app reads its settings */
+if (process.env.NODE_ENV !== 'test' && process.env.DATABASE_URL) {
+  try {
+    const { default: pg } = await import('pg'), { takeKeys } = await import('../lib/env-move.js');
+    const r = await takeKeys(process.env, async (url, sql, params) => { const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 15000 }); await c.connect(); try { return (await c.query(sql, params)).rows; } finally { await c.end(); } });
+    console.log(`keys: ${r.keys} from ${r.from}${r.note ? ' (' + r.note + ')' : ''}`);
+  } catch (e) { console.error('keys: not taken,', e.message); }
+}
+
 const app = (await import(new URL('../api/' + encodeURIComponent('[[...slug]].js'), import.meta.url).href)).default;
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', mp4: 'video/mp4', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', sh: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8' };
