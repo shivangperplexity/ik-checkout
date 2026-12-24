@@ -1,4 +1,5 @@
 # Render: one always-on server (src/host/server.js) and one Postgres, both in Singapore.
+# The other keys (Shopify, WhatsApp, Meta ...) are added in Render's dashboard, never here.
 # CRON_ON stays 0 until Vercel is switched off, or customers could get a message twice.
 services:
   - type: web
@@ -17,25 +18,8 @@ services:
       - { key: CRON_ON, value: "0" }
       - { key: DATABASE_URL, fromDatabase: { name: ik-db, property: connectionString } }
       - { key: CRON_SECRET, generateValue: true }
+      - { key: ADMIN_TOKEN, generateValue: true }
       - { key: STORE_URL, value: "https://www.inkkulture.in" }
-      - { key: WORKER_URL, sync: false }
-      - { key: ADMIN_TOKEN, sync: false }
-      - { key: AGENT_KEY, sync: false }
-      - { key: PRINT_AGENT_KEY, sync: false }
-      - { key: STORE_ORIGINS, sync: false }
-      - { key: SHOP_DOMAIN, sync: false }
-      - { key: SHOPIFY_CLIENT_ID, sync: false }
-      - { key: SHOPIFY_CLIENT_SECRET, sync: false }
-      - { key: SHOPIFY_ADMIN_TOKEN, sync: false }
-      - { key: META_PIXEL_ID, sync: false }
-      - { key: META_CAPI_TOKEN, sync: false }
-      - { key: WA_TOKEN, sync: false }
-      - { key: WA_PHONE_ID, sync: false }
-      - { key: WA_APP_SECRET, sync: false }
-      - { key: WA_VERIFY_TOKEN, sync: false }
-      - { key: WA_LANG, sync: false }
-      - { key: COD_AUTOCANCEL_HOURS, sync: false }
-      - { key: COD_AUTOCANCEL_SINCE, sync: false }
 databases:
   - name: ik-db
     databaseName: ikdata
