@@ -158,7 +158,8 @@ function validateBuyer(b, env = {}) {
 
 async function handleOrder(req, env, ctx) {
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown';
-  if (!(await rateLimit(env, ip, 20))) return json({ ok: false, error: 'Too many attempts, please try again later' }, 429);
+  /* 60 an hour: many shoppers on one mobile network share an IP, and at 20 real buyers were turned away (25 people, Nov 2026) */
+  if (!(await rateLimit(env, ip, 60))) return json({ ok: false, error: 'Too many attempts, please try again later' }, 429);
   const b = await req.json();
   const method = b.method === 'prepaid' ? 'prepaid' : 'cod';
   const wantPartial = b.method === 'partial';
