@@ -379,7 +379,9 @@ async function afterCod(env, req, row, order) {
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || null;
   const ua = req.headers.get('User-Agent');
   const results = await Promise.allSettled([
-    purchaseEvent(env, row, order.name, ip, ua),
+    /* Build 095: Meta gets a COD order only once it is a commitment (code at checkout, or an advance paid). Without the
+       code (OTP switched off) it waits for the WhatsApp Confirm: heldCodSweep in lib/meta.js sends it then. */
+    row.otp || row.advance || env.SETTINGS?.meta?.confirm_only === false ? purchaseEvent(env, row, order.name, ip, ua) : null,
     /* the order check with Confirm / Edit Address / Cancel (lib/wa-oc.js); the older message until Meta approves it */
     import('./wa-oc.js').then((m) => m.fireOrderConfirm(env, row.otp ? 'cod_placed' : 'cod_confirm', { to: row.buyer.phone, vars: { name: row.buyer.firstName, order: order.name, total: rupees(row.total), edd: row.edd || '4-7 days', address: [row.buyer.address1, row.buyer.address2, row.buyer.city, row.buyer.state, row.buyer.pincode].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + row.buyer.phone }, orderId: order.legacyResourceId, orderName: order.name })),
     markSessionOrdered(env, row.sid, order.name),
@@ -828,6 +830,7 @@ export async function runCron(env0, via = 'vercel') {
   /* GoKwik / Shopify-checkout orders into the dashboard (lib/shopify-import.js) */
   const shopImport = await import('./shopify-import.js').then((m) => m.importShopifyOrders(env)).catch((e) => ({ error: String(e.message || e) }));
   console.log('shopify import', JSON.stringify(shopImport));
+  await import('./meta.js').then((m) => m.heldCodSweep(env)).then((r) => { if (r.sent || r.failed) console.log('held cod purchases', JSON.stringify(r)); }).catch((e) => console.error('heldCodSweep', e.message));
   const gkCapi = await import('./shopify-import.js').then((m) => m.gkCapiSweep(env)).catch((e) => ({ error: String(e.message || e) }));
   if (gkCapi.sent || gkCapi.failed || gkCapi.error) console.log('gk capi', JSON.stringify(gkCapi));
   const gkDash = await import('./gokwik-dash.js').then((m) => m.syncAbandoned(env, { days: 1, max: 15 })).catch((e) => ({ error: String(e.message || e) }));

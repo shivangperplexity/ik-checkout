@@ -98,3 +98,16 @@ test('an unconfirmed GoKwik order is not pushed through the re-send path', async
   const env = { META_PIXEL_ID: '111', META_CAPI_TOKEN: 't', SETTINGS: { meta: { pixel_id: '999' } }, DB: fakeDb(rows) };
   assert.deepEqual((await resendDue(env)).map((r) => r.order_name), ['#2']);
 });
+
+test('own COD orders: Purchase waits for the confirm, then goes out once with the order\'s own event id', async () => {
+  const { heldCodSweep, committed } = await import('./meta.js');
+  let sql = ''; const recorded = [], sent = [];
+  const env = { SETTINGS: { meta: { pixel_id: '1', token: 't' } }, META_PIXEL_ID: '1', META_CAPI_TOKEN: 't', META_TOKEN: 't', DB: { prepare: (q) => ({ bind: (...a) => ({
+    all: async () => { sql = q; return { results: [{ event_id: 'ik_IKX1', order_name: '#1', method: 'cod', total_paise: 49500, phone: '9876543210', created_at: 1000, contents_json: '[]' }] }; },
+    run: async () => { recorded.push(a); return {}; } }) }) } };
+  const r = await heldCodSweep(env, { send: async (e, p) => { sent.push(p); return { ok: true, pixel: '1' }; } });
+  if (r.skipped) return assert.fail('skipped: ' + r.skipped);
+  assert.equal(r.sent, 1); assert.equal(sent[0].eventId, 'ik_IKX1'); assert.equal(sent[0].eventTime, 1000); assert.equal(recorded.length, 1);
+  assert.match(sql, /capi_at IS NULL/); assert.match(sql, /otp_at IS NOT NULL/); assert.ok(sql.includes("LIKE 'ik\\_%'"));
+  assert.match(committed(env, 0), /OC_OK/);
+});
