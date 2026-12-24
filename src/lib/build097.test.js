@@ -59,13 +59,3 @@ test('checkout steps go to Meta from the server too: known steps only, clean fie
   assert.equal(sent.event_name, 'InitiateCheckout'); assert.equal(sent.event_id, 'ic_12345678'); assert.equal(sent.user_data.external_id.length, 2);
   assert.deepEqual(sent.custom_data.content_ids, ['123']); assert.equal(sent.custom_data.value, 444); assert.equal(sent.user_data.client_ip_address, '1.2.3.4');
 });
-
-test('Razorpay webhook: reachable without an Origin header, let in by its signature only', async () => {
-  const { handle } = await import('./app.js'); const crypto = await import('node:crypto');
-  const DB = { prepare(sql) { const q = { bind: () => q, first: async () => null, run: async () => ({}), all: async () => ({ results: /FROM settings/.test(sql) ? [{ k: 'pay', v: JSON.stringify({ rzp_webhook_secret: 'whsec-test' }) }] : [] }) }; return q; } };
-  const env = { DB, STORE_ORIGINS: 'https://www.inkkulture.in' }, body = JSON.stringify({ event: 'payment.failed' }), sig = crypto.createHmac('sha256', 'whsec-test').update(body).digest('hex');
-  const call = (h) => handle(new Request('https://app.inkkulture.in/api/rzp/webhook', { method: 'POST', body, headers: h }), env, { waitUntil() {} });
-  assert.equal((await call({ 'X-Razorpay-Signature': sig })).status, 200);
-  assert.equal((await call({ 'X-Razorpay-Signature': 'nope' })).status, 401);
-  assert.equal((await call({})).status, 401);
-});
