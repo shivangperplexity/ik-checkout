@@ -70,10 +70,22 @@ async function customerOrders0(env, phone) {
   const { trackUrlOf } = await import('./shipprime.js');
   const { orderDetail } = await import('./shopify.orig.js');
   const top = rows.slice(0, 4);
+  /* Build 097: "Pay online and save" for a plain COD order that is not booked or packed yet; the amount is the pay page's own quote */
+  const payFor = async (o) => {
+    if (!codOnly(o) || o.awb || o.status === 'cancelled') return null;
+    const C = await import('./wa-convert.js');
+    const st = await C.offerState(env, o.order_id);
+    if (st.state !== 'open' || st.row.packed_at || st.row.shipped_at) return null;
+    const q = await C.quoteConversion(env, st.row);
+    if (q.missing || q.cancelled || !(q.discount > 0)) return null;
+    return { url: await C.storePayLink(env, o.order_id), save: Math.round(q.discount / 100), amount: Math.round(q.payable / 100) };
+  };
+  const pays = Promise.all(top.map((o) => Promise.race([payFor(o), new Promise((ok) => setTimeout(() => ok(null), 4500))]).catch(() => null)));
   const [details, lives] = await Promise.all([
     Promise.all(top.map((o) => Promise.race([orderDetail(env, o.order_id), new Promise((ok) => setTimeout(() => ok(null), 5000))]).catch(() => null))),
     Promise.all(top.map((o) => (o.awb && !['delivered', 'rto'].includes(o.stage) && o.status !== 'cancelled' ? liveTrack(env, o) : null))),
   ]);
+  const paid = await pays;
   return rows.map((o, i) => {
     const live = lives[i] || null;
     const st = customerStatus({ ...o, stage: live?.stage || o.stage });
@@ -88,7 +100,7 @@ async function customerOrders0(env, phone) {
       status: st.text, key: st.key, step: st.step, edd: edd && !['delivered', 'returned', 'cancelled'].includes(st.key) ? edd : '',
       awb: o.awb || '', courier: String(o.courier || '').replace(/\s+(Surface|Air|Premium|DS.*)$/i, ''), dest: [o.city, o.pincode].filter(Boolean).join(' '), track_url: o.awb ? trackUrlOf(o) : '', scans: live?.scans || [], items,
       can_cancel: codOnly(o) && cancellable({ ...o, stage: live?.stage || o.stage }),
-      cancel_by: 'code',
+      cancel_by: 'code', pay_online: paid[i] || null,
     };
   });
 }
