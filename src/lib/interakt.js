@@ -80,8 +80,9 @@ export const ownSend = (b) => !!OWN.id && b?.messaging_product === 'whatsapp' &&
 /** Every 5-minute run: which templates are approved in our own account right now. */
 export async function refreshOwnReady(env) {
   const row = await env.DB.prepare("SELECT v FROM settings WHERE k='wa'").first(); if (!row) return { skipped: 'no settings' };
-  const w = JSON.parse(row.v || '{}'); if (!w.own_account || !env.WA_TOKEN) return { skipped: 'off' };
-  const res = await realFetch(`https://graph.facebook.com/v21.0/${w.own_account}/message_templates?fields=name,status&limit=250`, { headers: { Authorization: `Bearer ${env.WA_TOKEN}` } });
+  const w = JSON.parse(row.v || '{}'); const token = String(w.token || env.WA_TOKEN || ''); /* the cron's env has no settings applied: read the saved token */
+  if (!w.own_account || !token) return { skipped: 'off' };
+  const res = await realFetch(`https://graph.facebook.com/v21.0/${w.own_account}/message_templates?fields=name,status&limit=250`, { headers: { Authorization: `Bearer ${token}` } });
   const j = await res.json().catch(() => ({})); if (!res.ok || !Array.isArray(j.data)) throw new Error(j.error?.message || 'HTTP ' + res.status);
   const ready = j.data.filter((t) => t.status === 'APPROVED').map((t) => t.name).sort();
   if (JSON.stringify(ready) === JSON.stringify(w.own_ready || [])) return { ready: ready.length };

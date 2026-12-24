@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { noFullCod } from './app.js';
+import { handleConvertApi, payKey } from './wa-convert.js';
+
+test('full Cash on Delivery is off in the over-70% RTO states; Settings can change the list or switch it off', () => {
+  const l = noFullCod({});
+  for (const s of ['UK', 'AP', 'JK', 'BR', 'KA', 'OR', 'RJ', 'TS']) assert.ok(l.includes(s), s);
+  for (const s of ['MH', 'KL', 'MP', 'DL', 'SK']) assert.ok(!l.includes(s), s);
+  assert.deepEqual(noFullCod({ SETTINGS: { checkout: { no_full_cod: 'ka, tn' } } }), ['KA', 'TN']);
+  assert.deepEqual(noFullCod({ SETTINGS: { checkout: { no_full_cod: '' } } }), []);
+});
+
+test('pay online from the track page: Razorpay opens for the checkout\'s own online price and the payment lands once', async () => {
+  const row = { order_id: '123456789', order_name: '#1', method: 'cod', status: 'placed', phone: '9876543210', first_name: 'A', total_paise: 82800, advance_paise: 0 };
+  const made = [];
+  const DB = { prepare(sql) { let a = []; const q = { bind(...x) { a = x; return q; },
+    async first() { if (/FROM settings/.test(sql)) return null; if (/^SELECT \* FROM orders/.test(sql)) return { ...row }; if (/SET converted_at=/.test(sql)) { if (row.converted_at) return null; row.converted_at = a[0]; row.paid_paise = a[1]; return { order_id: row.order_id }; } return null; },
+    async all() { return { results: /FROM settings/.test(sql) ? [{ k: 'convert', v: JSON.stringify({ mode: 'off', match: true }) }] : [] }; },
+    async run() { if (/SET convert_txnid=/.test(sql)) [row.convert_txnid, row.convert_pct, row.convert_payable_paise, row.convert_started_at] = a; return {}; } }; return q; } };
+  const env = { DB, ADMIN_TOKEN: 'x', ADMIN_SECRET: 's', SHOP_DOMAIN: 'x.myshopify.com', SHOPIFY_ADMIN_TOKEN: 't', RAZORPAY_KEY_ID: 'rzp_test_1', RAZORPAY_KEY_SECRET: 'sec' };
+  const money = (n) => ({ shopMoney: { amount: String(n) } });
+  globalThis.fetch = async (url, init = {}) => {
+    const J = (d) => new Response(JSON.stringify(d));
+    if (/api\.razorpay\.com/.test(url)) {
+      if (init.method === 'POST' && /\/orders$/.test(url)) { const b = JSON.parse(init.body); made.push(b); return J({ id: 'order_1', amount: b.amount, receipt: b.receipt }); }
+      if (/payments/.test(url)) return J({ items: [{ id: 'pay_1', status: 'captured', amount: 69900 }] });
+      if (/receipt=/.test(url)) return J({ items: [{ id: 'order_1', created_at: 1 }] });
+      return J({ id: 'order_1', amount: 69900, receipt: 'IKR-123456789' });
+    }
+    return J({ data: { order: { id: 'o', name: '#1', displayFinancialStatus: 'PENDING', displayFulfillmentStatus: 'UNFULFILLED', totalOutstandingSet: money(828), currentTotalPriceSet: money(828), currentSubtotalPriceSet: money(777),
+      shippingLines: { nodes: [{ title: 'Shipping fee', originalPriceSet: money(51) }] }, lineItems: { nodes: [] } } } });
+  };
+  const k = await payKey(env, row.order_id), call = (b) => handleConvertApi(new Request('https://a/api/convert', { method: 'POST', body: JSON.stringify({ k, ...b }) }), env, { waitUntil() {} });
+  const i = await call({ op: 'info' }); assert.equal(i.state, 'open'); assert.equal(i.total, 82800);
+  const s = await call({ op: 'start' });
+  assert.ok(s.checkout, JSON.stringify(s)); assert.equal(made[0].receipt, 'IKR-123456789'); assert.equal(made[0].amount, s.payable); assert.equal(s.payable, 69900); assert.equal(s.payu, undefined);
+  const crypto = await import('node:crypto'); const sig = crypto.createHmac('sha256', 'sec').update('order_1|pay_1').digest('hex');
+  assert.equal((await call({ op: 'paid', razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: 'bad' })).state, 'failed');
+  assert.equal((await call({ op: 'paid', razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: sig })).state, 'paid');
+  assert.equal(row.paid_paise, 69900);
+  assert.equal((await call({ op: 'paid', razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: sig })).state, 'paid');
+});

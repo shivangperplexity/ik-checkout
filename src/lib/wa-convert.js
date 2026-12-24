@@ -80,14 +80,14 @@ export async function quoteConversion(env, row, pct = discountPct(env), { match 
     /* Dec 2026 (owner): the same saving as paying online at checkout (COD fee back + 10% below ₹500 / 15% from ₹500 on
        the tattoos, GoKwik's tiers) plus ₹20 more, in whole rupees */
     const c = convertCfg(env);
-    const codFee = (o.shippingLines?.nodes || []).filter((l) => /cod/i.test(l.title || '')).reduce((t, l) => t + paise(l.originalPriceSet?.shopMoney?.amount), 0);
+    const codFee = (o.shippingLines?.nodes || []).filter((l) => /cod|shipping fee/i.test(l.title || '')).reduce((t, l) => t + paise(l.originalPriceSet?.shopMoney?.amount), 0);
     const base = Math.min(products, total);
     const tier = tierPct(c.tiers, base);
     discount = Math.min(Math.max(0, total - 100), codFee + Math.round((base * tier) / 10000) * 100 + Math.round(c.bonus_rs * 100));
     pct = Math.round((discount * 100) / Math.max(1, total));
   } else if (match) {
     /* the same saving as paying online at checkout: the COD fee back + max(10%, ₹50) off the tattoos */
-    const codFee = (o.shippingLines?.nodes || []).filter((l) => /cod/i.test(l.title || '')).reduce((t, l) => t + paise(l.originalPriceSet?.shopMoney?.amount), 0);
+    const codFee = (o.shippingLines?.nodes || []).filter((l) => /cod|shipping fee/i.test(l.title || '')).reduce((t, l) => t + paise(l.originalPriceSet?.shopMoney?.amount), 0);
     discount = Math.min(Math.max(0, total - 100), codFee + Math.max(5000, Math.round(Math.min(products, total) / 1000) * 100));
     pct = Math.round((discount * 100) / Math.max(1, total));
   }
@@ -133,6 +133,13 @@ export async function handleConvertApi(req, env0, ctx) {
   if (!b.op || b.op === 'info') await env.DB.prepare('UPDATE orders SET convert_viewed_at=? WHERE order_id=? AND convert_viewed_at IS NULL').bind(now(), String(orderId)).run().catch(() => {});
   const base = row ? { order: row.order_name, name: row.first_name || '' } : {};
   if (b.op === 'status') return { ok: true, ...base, ...(await pollStatus(env, ctx, row, String(b.txnid || ''))) };
+  /* Build 097: paid in the window opened from the track page (no Payment Link). Checked before anything else: the money is
+     in, whatever happened to the order meanwhile */
+  if (b.op === 'paid' && row && !row.convert_link_url && row.convert_txnid === rcpt(orderId)) {
+    if (row.converted_at) return { ok: true, ...base, state: 'paid' };
+    const v = await embedPaid(env, b, rcpt(orderId));
+    return { ok: true, ...base, state: v === 'success' ? (await checkEmbed(env, ctx, row)).state : v };
+  }
   if (st.state !== 'open') return { ok: true, ...base, state: st.state };
   const pct = row.convert_pct && Number(row.convert_offer_at) ? Number(row.convert_pct) : discountPct(env);
   let q;
@@ -163,6 +170,15 @@ export async function handleConvertApi(req, env0, ctx) {
   }
   if (b.op !== 'start') return info;
 
+  /* Build 097: opened from the track page without an offer message: Razorpay in the page itself, amount fixed on the row */
+  if (rzpReady(env) && convertCfg(env).gateway === 'rzp_link') {
+    const checkout = await embedOrder(env, { receipt: rcpt(orderId), paise: q.payable, desc: `Order ${row.order_name}: ${inr(q.discount)} off for paying online`, phone: row.phone, name: row.first_name, email: row.email, notes: { order_id: String(orderId) } });
+    if (!checkout) return { ok: false, ...base, state: 'error', error: 'We could not open the payment right now. Please try again in a minute.' };
+    await env.DB.prepare('UPDATE orders SET convert_txnid=?, convert_pct=?, convert_payable_paise=?, convert_started_at=? WHERE order_id=? AND converted_at IS NULL').bind(rcpt(orderId), q.pct, q.payable, now(), orderId).run();
+    await logMsg(env, { direction: 'in', phone: row.phone, trigger: 'convert', template: 'rzp_checkout', status: 'started', orderName: row.order_name, preview: `pay ${inr(q.payable)} via Razorpay (track page)` });
+    return { ...info, checkout };
+  }
+
   /* start a payment: the quoted amount is fixed on the row, so the return / poll can check it exactly */
   const txnid = `IKC${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
   await env.DB.prepare('UPDATE orders SET convert_txnid=?, convert_pct=?, convert_payable_paise=?, convert_started_at=? WHERE order_id=? AND converted_at IS NULL').bind(txnid, q.pct, q.payable, now(), orderId).run();
@@ -178,6 +194,22 @@ export async function handleConvertApi(req, env0, ctx) {
     catch (e) { console.error('convert upi intent', e.message); /* fall through to PayU's page */ }
   }
   return { ...info, txnid, payu };
+}
+
+/** A payment started on the track page (no Payment Link): Razorpay's own answer for the order's receipt; completes once. */
+async function checkEmbed(env, ctx, row) {
+  const v = await verifyRzp(env, rcpt(row.order_id)).catch(() => null);
+  if (v?.status !== 'success') return { state: 'pending' };
+  const r = await completeConversion(env, ctx, row, { txnid: `${rcpt(row.order_id)} ${v.payment_id}`, amountPaise: paise(v.amount) });
+  return { state: r.ok ? 'paid' : 'review', paid: paise(v.amount) };
+}
+/** Cron: those payments again, so the money lands on the order even if the customer closed the page. */
+async function sweepEmbeds(env) {
+  const { results } = await env.DB.prepare(`SELECT * FROM orders WHERE convert_txnid LIKE 'IKR-%' AND convert_link_id IS NULL AND converted_at IS NULL
+    AND convert_started_at>? ORDER BY convert_started_at LIMIT 20`).bind(now() - 6 * 3600).all();
+  let paid = 0;
+  for (const row of results || []) { const r = await checkEmbed(env, null, row).catch((e) => { console.error('embed sweep', row.order_id, e.message); return {}; }); if (r.state === 'paid') paid++; }
+  return paid;
 }
 
 /** A Payment Link paid? Asks Razorpay (never trusts the browser); completes the conversion once. */
@@ -716,6 +748,7 @@ export async function offerPrepaidConversion(env0) {
   if (!env0.DB) return { offered: 0 };
   const env = await withSettings(env0);
   const c = convertCfg(env);
+  if (rzpReady(env)) await sweepEmbeds(env).catch((e) => console.error('sweepEmbeds', e.message));
   if (c.mode === 'off') return { offered: 0, skipped: 'off' };
   const t = now();
   let linkPaid = 0;

@@ -1,4 +1,4 @@
-import { corsHeaders, allowedOrigins, json, cleanPhone, stateCode } from './util.js';
+import { corsHeaders, allowedOrigins, json, cleanPhone, stateCode, STATE_CODES } from './util.js';
 import { isCollab, COLLAB_TAG } from './collab.js';
 import { cameFromAd } from './attribution.js';
 import { loadLines, splitSoldOut, createDraft, completeDraft, addTags, removeTags, cancelOrder, createPartialOrder, ALT_PHONE_KEY } from './shopify.js';
@@ -62,7 +62,7 @@ async function handleQuote(req, env) {
   const inCart = new Set(raw.map((l) => String(l.variant_id)));
   const upsells = (env.SETTINGS?.upsells || []).filter((u) => u.enabled && !inCart.has(String(u.variantId)) && q.cod.subtotal >= (u.minCart || 0) * 100)
     .map((u) => ({ variantId: u.variantId, title: u.title, image: u.image, price: Math.round(u.price * 100), pct: u.pct, headline: u.headline }));
-  return json({ ok: true, lines: lines.map((l) => ({ title: l.title, qty: l.qty, unit: l.unit, upsell: !!l.isUpsell })), upsells, sold_out: soldOut, upi_logos: env.SETTINGS?.upi_logos || {}, partial: codOn(env, attrsIn(body)) ? quoteFlag(env) : { mode: 'off' }, cod_on: codOn(env, attrsIn(body)), px: metaPx(env), mystery: { on: false } /* Build 043 still asks: keeps its old mystery-gift lines hidden */, otp: otpOn(env), ...q });
+  return json({ ok: true, lines: lines.map((l) => ({ title: l.title, qty: l.qty, unit: l.unit, upsell: !!l.isUpsell })), upsells, sold_out: soldOut, upi_logos: env.SETTINGS?.upi_logos || {}, partial: codOn(env, attrsIn(body)) ? quoteFlag(env) : { mode: 'off' }, cod_on: codOn(env, attrsIn(body)), full_cod_off: noFullCodNames(env), px: metaPx(env), mystery: { on: false } /* Build 043 still asks: keeps its old mystery-gift lines hidden */, otp: otpOn(env), ...q });
 }
 
 /** Partial COD: does this address / number pay the advance first? The checkout asks once the delivery details are in. */
@@ -156,6 +156,35 @@ function validateBuyer(b, env = {}) {
     edd: String(b.edd || '').trim().slice(0, 40), newsOptIn: !!b.news };
 }
 
+/* Build 097: states where most full Cash on Delivery parcels came back (over 70% RTO, 24 Dec 2026, at least 10 finished
+   parcels): UK 91, AP 79, JK 77, BR 76, KA 74, OR 74, RJ 73, TS 71. There only online payment and Partial COD are offered.
+   Settings checkout.no_full_cod = "UK,AP" changes the list, "" switches the rule off. */
+export const NO_FULL_COD = 'UK,AP,JK,BR,KA,OR,RJ,TS';
+export const noFullCod = (env) => String(env.SETTINGS?.checkout?.no_full_cod ?? NO_FULL_COD).split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+/** The same list as state names, lower case, for the checkout. */
+const noFullCodNames = (env) => { const off = new Set(noFullCod(env)); return Object.keys(STATE_CODES).filter((n) => off.has(STATE_CODES[n])); };
+
+/**
+ * Build 097: "Track order" on the thank-you screen opens our own track page. The signed link logs the shopper in to every
+ * order on that number, so it is given only when the number was just verified, or it has no other order; otherwise the
+ * plain page, which asks for a WhatsApp code.
+ */
+async function withTrack(env, res) {
+  try {
+    const j = await res.clone().json();
+    if (!j?.ok || !j.orderName || !env.DB) return res;
+    const { trackLink, TRACK_PAGE } = await import('./self-cancel.js');
+    const o = await env.DB.prepare('SELECT order_id, phone FROM orders WHERE order_name=? ORDER BY created_at DESC LIMIT 1').bind(j.orderName).first();
+    let url = TRACK_PAGE;
+    if (o?.order_id) {
+      const own = await recentlyVerified(env, o.phone).catch(() => false)
+        || Number((await env.DB.prepare('SELECT COUNT(*) AS n FROM orders WHERE phone=? AND order_id IS NOT NULL').bind(o.phone).first())?.n) === 1;
+      if (own) url = await trackLink(env, o.order_id);
+    }
+    return json({ ...j, trackUrl: url }, res.status);
+  } catch (e) { console.error('track link', e.message); return res; }
+}
+
 async function handleOrder(req, env, ctx) {
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown';
   /* 60 an hour: many shoppers on one mobile network share an IP, and at 20 real buyers were turned away (25 people, Nov 2026) */
@@ -173,6 +202,8 @@ async function handleOrder(req, env, ctx) {
 
   let buyer;
   try { buyer = validateBuyer(b.buyer || {}, env); } catch (e) { return json({ ok: false, error: e.message }, 400); }
+  if (method === 'cod' && !wantPartial && noFullCod(env).includes(stateCode(buyer.state)))
+    return json({ ok: false, full_cod_off: true, error: `Cash on delivery isn't available in ${buyer.state}. Please choose Partial COD or pay online.` }, 403);
   /* neither ShipPrime nor Shiprocket delivers to this PIN: don't take the order (a failed courier lookup never blocks) */
   let eddText = '';
   try {
@@ -725,7 +756,7 @@ export async function handle(req, env0, ctx) {
       if (path === '/api/quote' && req.method === 'POST') res = await handleQuote(req, env);
       else if (path === '/api/lead' && req.method === 'POST') res = await handleLead(req, env);
       else if (path === '/api/track' && req.method === 'POST') res = await handleTrack(req, env);
-      else if (path === '/api/order' && req.method === 'POST') res = await handleOrder(req, env, ctx);
+      else if (path === '/api/order' && req.method === 'POST') res = await withTrack(env, await handleOrder(req, env, ctx));
       else if (path === '/api/cod-check' && req.method === 'POST') res = await handleCodCheck(req, env);
       else if (path === '/api/otp/send' && req.method === 'POST') {
         const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
@@ -739,8 +770,8 @@ export async function handle(req, env0, ctx) {
         if (!(await rateLimit(env, 'otps:' + ip, 600))) res = json({ ok: false, error: 'Too many attempts' }, 429);
         else { const b = await req.json().catch(() => ({})); res = json(await otpDelivery(env, cleanPhone(b.phone))); }
       }
-      else if (path === '/api/payu/status' && req.method === 'POST') res = await handlePayuStatus(req, env, ctx);
-      else if (path === '/api/rzp/verify' && req.method === 'POST') res = await handleRzpVerify(req, env, ctx);
+      else if (path === '/api/payu/status' && req.method === 'POST') res = await withTrack(env, await handlePayuStatus(req, env, ctx));
+      else if (path === '/api/rzp/verify' && req.method === 'POST') res = await withTrack(env, await handleRzpVerify(req, env, ctx));
       else if (path === '/api/rzp/webhook' && req.method === 'POST') res = await handleRzpWebhook(req, env, ctx);
       else if (path === '/api/gokwik/webhook' && req.method === 'POST') res = await handleGokwik(req, env);
       /* Build 066: check a UPI ID (and show its holder's name) before sending a payment request to it */
