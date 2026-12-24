@@ -3,7 +3,7 @@ import { isCollab, COLLAB_TAG } from './collab.js';
 import { cameFromAd } from './attribution.js';
 import { loadLines, splitSoldOut, createDraft, completeDraft, addTags, removeTags, cancelOrder, createPartialOrder, ALT_PHONE_KEY } from './shopify.js';
 import { decide, quoteFlag, reasonText } from './partial-cod.js';
-import { priceCart, quoteBoth, rupees, pricingCfg } from './pricing.js';
+import { priceCart, quoteBoth, rupees, pricingCfg, priceParts } from './pricing.js';
 import { sendOtp, checkOtp, otpOn, otpStatus, otpDelivery, recentlyVerified, otpUsed, waDown } from './cod-otp.js';
 import { buildPayuForm, verifyResponse, upiIntent, upiCollect, validateVpa, verifyPayment } from './payu.js';
 import { rzpOn, rzpCheckout, rzpSignatureOk, verifyRzpOrder } from './razorpay.js';
@@ -62,7 +62,7 @@ async function handleQuote(req, env) {
   const inCart = new Set(raw.map((l) => String(l.variant_id)));
   const upsells = (env.SETTINGS?.upsells || []).filter((u) => u.enabled && !inCart.has(String(u.variantId)) && q.cod.subtotal >= (u.minCart || 0) * 100)
     .map((u) => ({ variantId: u.variantId, title: u.title, image: u.image, price: Math.round(u.price * 100), pct: u.pct, headline: u.headline }));
-  return json({ ok: true, lines: lines.map((l) => ({ title: l.title, qty: l.qty, unit: l.unit, upsell: !!l.isUpsell })), upsells, sold_out: soldOut, upi_logos: env.SETTINGS?.upi_logos || {}, partial: codOn(env, attrsIn(body)) ? quoteFlag(env) : { mode: 'off' }, cod_on: codOn(env, attrsIn(body)), full_cod_off: noFullCodNames(env), px: metaPx(env), mystery: { on: false } /* Build 043 still asks: keeps its old mystery-gift lines hidden */, otp: otpOn(env), ...q });
+  return json({ ok: true, lines: lines.map((l) => ({ title: l.title, qty: l.qty, unit: l.unit, upsell: !!l.isUpsell })), upsells, sold_out: soldOut, upi_logos: env.SETTINGS?.upi_logos || {}, partial: codOn(env, attrsIn(body)) ? quoteFlag(env) : { mode: 'off' }, cod_on: codOn(env, attrsIn(body)), full_cod_off: noFullCodNames(env), pp_total: priceParts(lines, pc).total, px: metaPx(env), mystery: { on: false } /* Build 043 still asks: keeps its old mystery-gift lines hidden */, otp: otpOn(env), ...q });
 }
 
 /** Partial COD: does this address / number pay the advance first? The checkout asks once the delivery details are in. */
@@ -242,10 +242,10 @@ async function handleOrder(req, env, ctx) {
     } catch (e) { console.error('dup check', e.message); }
   }
   applyUpsells(env, raw, lines);
-  /* Build 087 (26 Nov 2026): "Partial COD" as its own choice (b.pp): online price (10% off, free delivery, no COD fee),
+  /* Build 087 (26 Nov 2026): "Partial COD" as its own choice (b.pp): free delivery, no COD fee, no 10% off (25 Dec 2026),
      the advance (Settings > partial advance, ₹99) paid online now, the rest collected by the courier. Offered to everyone. */
   const pp = wantPartial && !!b.pp;
-  const price = priceCart(lines, pp ? 'prepaid' : method, pricingCfg(env, b));
+  const price = pp ? priceParts(lines, pricingCfg(env, b)) : priceCart(lines, method, pricingCfg(env, b));
   /* Partial COD: the server decides again with the real total; a stale checkout gets told to switch. */
   let partial = null;
   if (pp) {
