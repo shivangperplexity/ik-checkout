@@ -1,0 +1,8 @@
+# IK Checkout runs on Render now (app.inkkulture.in). Vercel only passes old addresses on: no code, no timers here.
+api
+public
+lib
+host
+tools
+content
+node_modules
