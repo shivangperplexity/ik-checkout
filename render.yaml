@@ -16,7 +16,6 @@ services:
     autoDeployTrigger: commit
     envVars:
       - { key: NODE_VERSION, value: "22" }
-      - { key: CRON_ON, value: "0" }
       - { key: DATABASE_URL, fromDatabase: { name: ik-db, property: connectionString } }
       - { key: CRON_SECRET, generateValue: true }
       - { key: ADMIN_TOKEN, generateValue: true }
