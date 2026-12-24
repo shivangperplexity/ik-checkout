@@ -7,7 +7,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 
 /** Different on each host by design: never moved. */
-export const HOST_ONLY = ['DATABASE_URL', 'POSTGRES_URL', 'OLD_DATABASE_URL', 'WORKER_URL', 'VERCEL_ENV', 'COPY_DB', 'CRON_ON'];
+export const HOST_ONLY = ['DATABASE_URL', 'POSTGRES_URL', 'OLD_DATABASE_URL', 'WORKER_URL', 'VERCEL_ENV', 'COPY_DB', 'CRON_ON', 'DB_POOL'];
 /* CRON_SECRET must move too: it signs creator logins and cancel links and locks the saved ShipPrime login. */
 export const KEYS = ['CRON_SECRET', 'ADMIN_SECRET', 'ADMIN_TOKEN', 'AGENT_KEY', 'PRINT_AGENT_KEY', 'CHATGPT_AGENT_KEY', 'CHATGPT_ADS_REPORT_KEY',
   'META_CAPI_TOKEN', 'META_PIXEL_ID', 'META_ADS_TOKEN', 'META_AD_ACCOUNT', 'META_ADS_VERSION', 'META_TEST_EVENT_CODE',
