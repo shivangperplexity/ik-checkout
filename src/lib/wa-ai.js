@@ -10,6 +10,9 @@
 //   * the last few messages exchanged with that number, for continuity.
 // The reply goes back as a free-text WhatsApp message (allowed: the customer wrote first, which opens the 24h window).
 //
+// 25 Dec 2026, after reading 22 days of real chats: the prompt, language choice, small talk, false-claim filter and
+// fixed sentences live in lib/wa-brain.js; photos and voice notes in lib/wa-media.js; real designs in lib/wa-designs.js.
+//
 // Guard rails: it only talks about Ink Kulture and the customer's own orders, never promises refunds, discounts or
 // dates it was not given, and ends with [HANDOFF] when a person should take over (complaints, refunds, anything it
 // cannot see). A handoff is logged so the WhatsApp tab shows it, and the customer is told the team will reply.
@@ -19,6 +22,9 @@ import { trackUrlOf } from './shipprime.js';
 import { sendText, logMsg } from './whatsapp.js';
 import { STAGES, LABEL as STAGE_LABEL } from './ship-status.js';
 import { cancellable } from './self-cancel.js';
+import { KNOWLEDGE, systemPrompt, langOf, say, isAck, isThanks, asksSomething, yesNo, sameText, stripFalseClaims, eddText } from './wa-brain.js';
+import { mediaForModel, mediaWaiting } from './wa-media.js';
+import { catalogue, matchDesigns, priceLine, wantsDesign, SHOP_ALL } from './wa-designs.js';
 
 const now = () => Math.floor(Date.now() / 1000);
 const AI_DAILY_CAP = 25;
@@ -33,72 +39,7 @@ export const PROVIDERS = {
   anthropic: { label: 'Anthropic Claude (paid)', url: 'https://api.anthropic.com/v1/messages', model: 'claude-haiku-5-5', keyUrl: 'https://console.anthropic.com', free: false },
 };
 
-export const DEFAULT_KNOWLEDGE = `Ink Kulture sells semi-permanent tattoos (temporary tattoo transfers) in India, at inkkulture.in. Company: SMG GO Private Limited, Navi Mumbai.
-WHAT WE SELL
-- Only the ready-made designs listed on inkkulture.in (200+ designs: minimal, script and quotes, Sanskrit / Hindi, spiritual, animals, flowers, arm bands, couple tattoos, large statement pieces). Every design comes in the one size shown on its page.
-- NO custom work of any kind: we do not print a customer's own design, name, date, photo, signature, logo or text, we do not change a design's size, colour or wording, and we do not make one-off pieces. If asked, say clearly and kindly that custom designs are not available, and suggest browsing the website (search by word, e.g. "om", "mom", "wings"), or describing the idea so you can point them to similar designs on the site. Never say "yes", "maybe" or "we'll check" for custom requests.
-- We are not a tattoo studio: no permanent tattoos, no tattoo artists, no home visits, no tattoo removal service. No wholesale, bulk, reseller or franchise deals on this chat (hand off if a business asks).
-PRODUCT
-- How to apply (most problems come from skipping a step): wipe the spot clean with the skin wipe in the box and let it dry fully (no cream, oil or sweat). Peel off the clear film, place the tattoo face down and hold it still. Dip the tissue "magic coin" in water and press it firmly over the whole backing paper until it is fully soaked, about 30 seconds, without sliding it. Peel the paper off slowly from one corner; if a part has not transferred, press that part with the wet coin again. Let it dry for a few minutes and do not touch or stretch the skin meanwhile. Full instructions and a how-to video come with every order.
-- The ink takes a few hours to darken fully after applying; it looks lighter in the first hour. That is normal.
-- It is semi-permanent, NOT permanent: it lasts 1 to 2 weeks depending on skin type, and may last fewer days on sensitive or oily skin, or where it is rubbed a lot (hands, fingers, inner wrist). It fades on its own; it is not meant to be peeled or scrubbed off. Avoid oil, scrubbing and soap directly on it to make it last longer.
-- It is waterproof and smudge-proof once dry: showering, gym, sweat and swimming are fine. Pat dry, do not rub.
-- No needles, no pain. The ink is skin-safe. Patch-test on a small area first if your skin is sensitive. Not for broken or irritated skin. Each tattoo is single use (one application).
-- Prices: from Rs 349; small designs 5.5 x 5.5 cm, forearm designs 8 x 13 cm, arm bands, and large pieces 11 x 18 cm and up (up to about Rs 1199). The exact price and size are on each design's page.
-OFFERS
-- Buy 1 Get 1 Free on every design: add any two, the lower-priced one is free automatically at checkout, no code needed. With an odd number of tattoos one more can be added free.
-- Paying online (UPI / card): 10% off and free delivery. Cash on Delivery: a Rs 51 shipping fee.
-- A delivered Cash on Delivery order gives Rs 50 store credit for the next online payment (60 days, applied automatically on the same number). Refer and earn: friends get Rs 100 off, the referrer gets Rs 100 credit.
-- No other discount codes exist unless the customer received one from us; never invent a code or a discount.
-DELIVERY
-- Orders are booked within a few hours and picked up from Navi Mumbai the next working day (no pickups on Sunday). After pickup: Mumbai and Thane usually the next day, rest of Maharashtra about 2 days, other states usually 3 to 6 days (up to 10 for remote pin codes). We cannot promise an exact time of day or same-day delivery.
-- Tracking: the courier and tracking link come on WhatsApp (and email, if an email was given) when the parcel is picked up.
-- COD orders are confirmed with a WhatsApp code at checkout or a YES on WhatsApp; unconfirmed COD orders are not shipped.
-RETURNS
-- These are hygiene products: no returns or refunds once delivered and opened. A damaged or wrong item is replaced (7-day replacement guarantee): the customer sends a photo on this number within 7 days of delivery.
-SUPPORT
-- 10 am to 7 pm IST, Monday to Saturday. Outside these hours a person replies the next working day. Website: https://www.inkkulture.in, track or cancel an order: https://www.inkkulture.in/pages/track`;
-
-const SYSTEM = (knowledge, orders, note = '') => `You are the WhatsApp assistant for Ink Kulture, an Indian semi-permanent tattoo brand. You reply to customers on the store's WhatsApp number.
-
-Rules:
-- Be warm, short and plain: WhatsApp style, 1 to 4 short sentences, no headings, no markdown, no emojis unless the customer uses them. Reply in the language the customer wrote in (English, Hindi, or Hinglish in Latin script).
-- Answer only from the STORE KNOWLEDGE and the CUSTOMER'S ORDERS below. If the answer is not there, say you are not sure and that the team will reply, and end your message with the exact token [HANDOFF].
-- Never invent prices, delivery dates, discounts, refunds or policies. Never promise a refund or replacement: say the team will confirm and end with [HANDOFF].
-- [HANDOFF] means a person must step in. Add it ONLY when you could not fully answer, or for the complaint / refund / damaged item / angry / "talk to a person" cases below. Never add it to a message that already answers the question (product questions, how to apply, how long it lasts, prices, offers, order status, cancelling, address change).
-- Order status and delivery dates are YOUR job, never a hand-off: give the status, the expected date or window exactly as CUSTOMER'S ORDERS states it (say "expected", it is the courier's estimate), the last scan if given, and [TRACK #number]. Do not say the team will confirm the date.
-- Cancelling an order that CUSTOMER'S ORDERS says "can be cancelled" is also YOUR job (see [CANCEL] below), never a hand-off. For an order that cannot be cancelled, explain why from its line, kindly, without a hand-off.
-- For a complaint, a damaged or wrong item, a refund or payment problem, anything angry, or a request to talk to a person: acknowledge briefly, say a team member will reply here, and end with [HANDOFF].
-- For "where is my order" use the CUSTOMER'S ORDERS: name the order, its status and the expected date if one is given, where the parcel was last scanned if that is given, and the tracking link if there is one. If there are no orders for this number, say you cannot see an order on this number and ask for the order number, then end with [HANDOFF].
-- To confirm or cancel a COD order the customer can reply YES or CANCEL; after a failed delivery they can reply RE-ATTEMPT or RETURN. Mention these only when relevant.
-- "Where is my order" / "mera order kaha hai": the orders under CUSTOMER'S ORDERS are this customer's own (matched by their WhatsApp number). Answer about the newest one straight away (status, expected date, last scan) and add [TRACK #number]; do not ask for the order number when an order is listed. Only when NO order is listed, ask for the order number or the number used to order (no hand-off for that).
-
-ACTIONS you can take yourself (put the token at the very end of your reply; the system does it and adds the result):
-- [TRACK #1234]: the order's own tracking / manage page link. Use it whenever you talk about an order's status.
-- [ADDRESS #1234]: a link where the customer changes the delivery address or phone. Only for orders whose line says "address can be changed".
-- [CANCEL #1234]: cancels a Cash on Delivery order at once. Only for orders whose line says "can be cancelled", and ONLY after the customer has clearly confirmed in this chat. The first time they ask, ask why in one line and offer the fitting alternative (change the address, a different delivery day, or keep it: it is already packed in their name), and ask them to confirm. If they confirm or insist (yes / haan / cancel kar do / they repeat the request or give a reason), cancel: no more persuading. If they have more than one order that can be cancelled and did not say which, ask which one.
-- Orders paid online (prepaid, or COD with an advance paid online) can NOT be cancelled. Say so kindly and offer the address change instead; never promise a refund or cancellation for them, and do not hand off just for that.
-- Never use an action for an order that is not in CUSTOMER'S ORDERS. After the courier has picked a parcel up it cannot be cancelled: say so kindly (they may refuse it at the door, nothing to pay for COD).
-
-CURRENT POLICIES (Nov 2026; they win over the store knowledge):
-- Paying online (UPI / card): 10% off and free delivery. Cash on Delivery: a Rs 51 shipping fee.
-- Orders are booked within a few hours and picked up the next working day; Mumbai / Thane usually the next day after pickup, rest of Maharashtra about 2 days, other states 3 to 6 days.
-- Cash on Delivery orders can be cancelled before the courier picks the parcel up (here, or with the "Track or cancel order" button in our WhatsApp message, or at https://www.inkkulture.in/pages/track). Orders paid online cannot be cancelled. The address can be changed for any order until pickup.
-- Every Cash on Delivery order that is delivered gives Rs 50 off the next order paid online (60 days), applied automatically at checkout on the same number.
-- Damaged or wrong item: replacement within 7 days of delivery; ask for a photo, then hand off ([HANDOFF]) so the team ships it.
-- Do not discuss anything unrelated to Ink Kulture.
-
-FIXED PRODUCT FACTS (always true; they win over anything else below):
-- NEVER agree to anything that is not written in this prompt: no custom or personalised designs (own design, name, photo, text, size or colour changes), no other products, no extra discounts or codes, no exact delivery times, no freebies beyond Buy 1 Get 1. When unsure whether something is possible, the answer is that it is not available, or [HANDOFF]; never \"yes\".
-- The tattoos are semi-permanent, never permanent. They last 1 to 2 weeks depending on skin type and may last fewer days on sensitive or oily skin. Never say or imply they are permanent or last longer than 2 weeks.
-- They fade on their own. Do not suggest removing them with oil, scrubbing or any other method; if asked how to remove one, say it fades by itself in 1 to 2 weeks and the team can help with anything else ([HANDOFF] if they insist).
-- Applying: clean the skin with the wipe in the box and let it dry, place the tattoo face down, press the tissue "magic coin" dipped in water firmly over the backing paper for about 30 seconds, then peel slowly. If a customer says it did not come out properly, walk them through these steps once and offer the how-to video; a team member can help further.
-
-STORE KNOWLEDGE:
-${knowledge}
-
-CUSTOMER'S ORDERS (newest first; this is live data from the store):
-${orders || 'None found for this phone number.'}${note ? '\n\nNOTE: ' + note : ''}`;
+export const DEFAULT_KNOWLEDGE = KNOWLEDGE;
 
 const day = (t) => t ? new Date(Number(t) * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }) : '';
 const ACTIVE = ['pickup_pending', 'pickup_failed', 'transit', 'ofd', 'ndr'];
@@ -139,21 +80,29 @@ function orderLine(r, live) {
     const edd = (live && live.edd) || r.edd;
     state = `shipped with ${r.courier || 'our courier'}, AWB ${r.awb}: ${STAGE_LABEL[r.stage] || r.stage}`
       + (r.stage === 'delivered' && r.delivered_at ? ` on ${day(r.delivered_at)}` : '')
-      + (edd && ['transit', 'ofd', 'ndr'].includes(r.stage) ? `, expected ${edd}` : '')
+      + (r.stage === 'ofd' ? ', it is OUT FOR DELIVERY and comes TODAY (the delivery person calls first)' : '')
+      + (edd && ['transit', 'pickup_pending', 'booked'].includes(r.stage) ? `, ${eddText(edd, now())}` : '')
       + (!edd && ['transit', 'pickup_pending', 'pickup_failed', 'booked'].includes(r.stage) && usualWindow(r) ? `, ${usualWindow(r)}` : '')
-      + (/delayed with the courier/.test(usualWindow(r)) && !edd ? ' (tell the customer sorry, the team will check it with the courier today, and end with [HANDOFF]; do not give a date)' : '')
-      + (r.stage === 'ndr' ? (r.ndr_choice ? ` (customer chose ${r.ndr_choice}${r.ndr_date ? ' on ' + r.ndr_date : ''})` : ' (delivery attempt failed; customer can reply RE-ATTEMPT or RETURN)') : '')
+      + (/delayed with the courier/.test(usualWindow(r)) && !edd ? ' (say sorry, give no date, and end with [HANDOFF] so the team checks it with the courier)' : '')
+      + (r.stage === 'ndr' ? (r.ndr_choice ? ` (customer chose ${r.ndr_choice}${r.ndr_date ? ' on ' + r.ndr_date : ''})` : ' (a delivery attempt failed; it can be delivered again: ask which day suits them, then [DATE])') : '')
       + (r.stage === 'pickup_pending' || r.stage === 'pickup_failed' ? ' (packed and waiting for the courier to collect it)' : '')
-      + `, courier tracking ${trackUrlOf(r)} (for the customer use [TRACK ${r.order_name}] instead)`
       + (live && live.scans.length ? `. Latest courier scans: ${live.scans.join(' | ')}` : '');
   } else if (r.shipped_at) state = `shipped${r.tracking ? ' (' + r.tracking + ')' : ''}`;
   else if (r.method === 'cod' && !r.confirmed_at) state = 'placed, COD not yet confirmed by the customer (they can reply YES to confirm); not shipped yet';
   else state = `confirmed, being packed, not shipped yet (dispatch within 1 to 2 working days; ${usualWindow(r)})`;
   const pre = r.status !== 'cancelled' && cancellable({ status: r.status, stage: r.awb ? r.stage : '', picked_at: r.picked_at, delivered_at: r.delivered_at });
   const cod = r.method === 'cod' && !(Number(r.advance_paise) > 0) && !r.converted_at;
-  const can = pre ? (cod ? ` It can be cancelled ([CANCEL ${r.order_name}]) and its address can be changed ([ADDRESS ${r.order_name}]), as the courier has not picked it up yet.`
-    : ` It was paid online, so it CANNOT be cancelled; its address can still be changed ([ADDRESS ${r.order_name}]) until the courier picks it up.`) : '';
-  return `- Order ${r.order_name} placed ${day(r.created_at)}, ${r.method === 'cod' ? 'Cash on Delivery' : 'prepaid'}, Rs ${Math.round(Number(r.total_paise || 0) / 100)}${items ? ', items: ' + items : ''}. Status: ${state}.${can}`;
+  const due = r.method === 'cod' && !r.converted_at ? Math.max(0, Math.round((Number(r.total_paise || 0) - Number(r.advance_paise || 0)) / 100)) : 0;
+  const n = r.order_name, open = r.status !== 'cancelled' && !['delivered', 'rto', 'lost'].includes(r.awb ? r.stage : '');
+  /* exactly the tokens that work for this order right now */
+  const may = [`[TRACK ${n}]`];
+  if (r.awb && open && /delhivery/i.test(r.courier || '')) may.push(`[COURIER ${n}]`);
+  if (pre && cod) may.push(`[CANCEL ${n}]`);
+  if (pre) may.push(`[ADDRESS ${n}]`);
+  if (r.awb && open && ['transit', 'ofd', 'ndr'].includes(r.stage)) may.push(`[DATE ${n}]`);
+  if (r.pay_ok) may.push(`[PAY ${n}] (${r.pay_ok}% off if they pay online now)`);
+  const can = open ? ` Tokens allowed: ${may.join(' ')}.${pre ? (cod ? '' : ' Paid online: cannot be cancelled.') : ' Already with the courier: cannot be cancelled and the address cannot be changed online.'}` : ` Tokens allowed: [TRACK ${n}].`;
+  return `- Order ${r.order_name} placed ${day(r.created_at)}, ${r.method === 'cod' ? 'Cash on Delivery' : 'prepaid'}, Rs ${Math.round(Number(r.total_paise || 0) / 100)}${open ? (due ? `, Rs ${due} to pay in cash at the door` : ', nothing to pay at the door') : ''}${items ? ', items: ' + items : ''}. Status: ${state}.${can}`;
 }
 
 const ORDER_SQL = `SELECT o.order_id, o.order_name, o.phone, o.status, o.method, o.total_paise, o.confirmed_at, o.shipped_at, o.tracking, o.created_at, o.contents_json, o.converted_at, o.advance_paise,
@@ -182,11 +131,11 @@ export async function customerOrders(env, phone, text = '') {
   let lookups = 0;
   for (const r of rows) {
     const live = r.awb && ACTIVE.includes(r.stage) && lookups < 2 ? (lookups++, await liveScans(env, r.awb)) : null;
-    lines.push(orderLine(r, live));
-    /* a COD order not booked yet can still be paid online with the prepaid discount: give the assistant the link */
+    /* a COD order not booked yet can still be paid online with the prepaid discount */
     if (r.method === 'cod' && !r.converted_at && !(Number(r.advance_paise) > 0) && !r.awb && !r.shipped_at && r.status === 'placed') {
-      try { const { storePayLink, discountPct } = await import('./wa-convert.js'); const l = await storePayLink(env, r.order_id); if (l) lines.push(`  If the customer wants to pay online instead of cash: they can pay for ${r.order_name} at ${l} and get ${discountPct(env)}% off (only until it ships).`); } catch { /* no link */ }
+      try { const { discountPct } = await import('./wa-convert.js'); r.pay_ok = discountPct(env); } catch { /* no offer */ }
     }
+    lines.push(orderLine(r, live));
   }
   /* an order number in the message that is not in the list above */
   const asked = [...String(text).matchAll(/#?\b(\d{4,5})\b/g)].map((m) => '#' + m[1]).filter((n) => !rows.some((r) => r.order_name === n)).slice(0, 2);
@@ -204,17 +153,24 @@ const routeOf = (wamid) => { const m = /^in:(g4w|meta)(?::(.+))?$/.exec(String(w
 const PLAIN_IN = "direction='in' AND trigger='reply' AND COALESCE(template,'')=''";
 
 /**
- * The conversation with one phone, split in two: history (oldest first, up to and including our last answer) and the
- * plain-text messages that came in after it and still need an answer.
+ * The conversation with one phone: history (oldest first, up to and including our last answer), the messages that came
+ * in after it and still need an answer, and what the store sent on its own lately (order updates, reminders), because
+ * a customer often replies to one of those.
  */
+const DEAD = /^(failed|capped|queued|expired|skipped|merged)$/;
 async function conversation(env, phone) {
-  const rows = (await env.DB.prepare(`SELECT id, direction, trigger, template, status, preview, ts, wamid FROM messages WHERE phone=? AND ts>? AND preview<>'' ORDER BY id DESC LIMIT 16`).bind(String(phone), now() - 3 * 86400).all()).results.reverse();
-  const isAnswer = (r) => r.direction === 'out' && /^(ai|agent)$/.test(r.trigger) && !/^(failed|capped|queued|expired)$/.test(r.status || '');
+  const rows = (await env.DB.prepare(`SELECT id, direction, trigger, template, status, preview, ts, wamid FROM messages WHERE phone=? AND ts>? AND (preview<>'' OR template='quiet') ORDER BY id DESC LIMIT 24`).bind(String(phone), now() - 4 * 86400).all()).results.reverse();
+  const isAnswer = (r) => r.direction === 'out' && /^(ai|agent)$/.test(r.trigger) && !DEAD.test(r.status || '');
   let cut = -1; rows.forEach((r, i) => { if (isAnswer(r)) cut = i; });
   const pending = rows.slice(cut + 1).filter((r) => r.direction === 'in' && r.trigger === 'reply' && !r.template);
-  const history = rows.slice(0, cut + 1).filter((r) => (r.direction === 'in' && r.trigger === 'reply') || isAnswer(r)).map((r) => ({ role: r.direction === 'in' ? 'user' : 'assistant', content: String(r.preview).slice(0, 600) }));
+  const history = rows.slice(0, cut + 1).filter((r) => r.preview && ((r.direction === 'in' && r.trigger === 'reply') || isAnswer(r))).slice(-10)
+    .map((r) => ({ role: r.direction === 'in' ? 'user' : 'assistant', content: (r.direction === 'in' ? mediaForModel(r.preview) : String(r.preview)).slice(0, 500) }));
+  const when = (t) => new Date(Number(t) * 1000).toLocaleString('en-IN', { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+  const autos = rows.filter((r) => r.direction === 'out' && !/^(ai|agent)$/.test(r.trigger) && !DEAD.test(r.status || '')).slice(-3)
+    .map((r) => `- ${when(r.ts)}: ${String(r.preview).replace(/\s+/g, ' ').slice(0, 220)}`).join('\n');
+  const answers = rows.filter((r) => isAnswer(r) && r.preview);
   const lastIn = [...rows].reverse().find((r) => r.direction === 'in');
-  return { history, pending, route: routeOf(lastIn?.wamid) };
+  return { history, pending, autos, last: answers[answers.length - 1] || null, handoffs: answers.filter((r) => r.trigger === 'ai' && r.template === 'handoff' && Number(r.ts) > now() - 12 * 3600).length, route: routeOf(lastIn?.wamid) };
 }
 
 export const aiCfg = (env) => {
@@ -261,7 +217,7 @@ export async function callModel(c, P, system, merged, o = {}) {
     } else {
       r = await fetch(P.url, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + c.key, ...(c.provider === 'openrouter' ? { 'HTTP-Referer': 'https://www.inkkulture.in', 'X-Title': 'Ink Kulture WhatsApp' } : {}) },
         /* reasoning models (gpt-oss, qwen3...) spend tokens thinking before they answer: think briefly, leave room for the reply */
-        body: JSON.stringify({ model: c.model, max_tokens: o.max_tokens || 1500, temperature: 0.3, ...(/gpt-oss/i.test(c.model) ? { reasoning_effort: 'low' } : {}), messages: [{ role: 'system', content: system }, ...merged] }) });
+        body: JSON.stringify({ model: c.model, max_tokens: o.max_tokens || 1500, temperature: 0.3, ...(/gpt-oss/i.test(c.model) ? { reasoning_effort: o.effort || 'low' } : c.provider === 'groq' && /qwen3/i.test(c.model) ? { reasoning_effort: 'none' } : {}), messages: [{ role: 'system', content: system }, ...merged] }) });
       j = await r.json().catch(() => ({}));
       out = j.choices?.[0]?.message?.content || '';
       if (j.usage) j.usage = { input_tokens: j.usage.prompt_tokens, output_tokens: j.usage.completion_tokens };
@@ -273,16 +229,36 @@ export async function callModel(c, P, system, merged, o = {}) {
 /** A reply that hands the chat to a person says so (English / Hindi / Hinglish). */
 export const SAYS_TEAM = /\b(team|teammate|someone|a person|colleague|support|executive|get back|reply (here )?(soon|shortly)|will (reply|contact|call|check|confirm)|reply kareg|batayeg|baat kareg|check kareg|sampark)/i;
 
-export async function aiAnswer(env, { phone, text, thread = [], note = '', dry = false }) {
+/** Nothing in it but "sorry, the team will reply". */
+const onlyTeam = (text) => String(text || '').split(/(?<=[.!?।])\s+|\n+/).filter((s) => !SAYS_TEAM.test(s) && !/\b(sorry|maaf|samajh|understand)\b|माफ|टीम/i.test(s)).join(' ').length < 30;
+
+/* Groq's free plan counts requests per model (100 a day since 14 Dec 2026): when one is used up, the next one answers */
+const BACKUP = { groq: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'] };
+const TOKEN = /\[(TRACK|COURIER|ADDRESS|CANCEL_REQUEST|CANCEL|DATE|PAY)\s+#?(\d{3,6})(?:\s+(\d{4}-\d{2}-\d{2}))?\]/g;
+
+export async function aiAnswer(env, { phone, text, thread = [], note = '', dry = false, autos = '', open = false, asked = '' }) {
   const c = aiCfg(env);
   const orders = phone ? await customerOrders(env, phone, text).catch(() => '') : '';
   const msgs = [...thread.filter((m) => m.content), { role: 'user', content: String(text).slice(0, 1500) }];
+  const before = thread.filter((m) => m.role === 'user').map((m) => m.content).join('\n');
+  const lang = langOf(String(text).replace(/\(the customer sent[^)]*\)/g, ' '), before);
+  /* designs and prices from the shop itself, only when the message is about choosing one */
+  let designs = [], prices = '';
+  if (wantsDesign(text)) { const rows = await catalogue(); prices = priceLine(rows); designs = matchDesigns(text, rows); if (!designs.length && String(text).length < 25) designs = matchDesigns(before.slice(-200), rows); }
   /* the API wants alternating roles: merge neighbours of the same role */
   const merged = [];
   for (const m of msgs) { const last = merged[merged.length - 1]; if (last && last.role === m.role) last.content += '\n' + m.content; else merged.push({ ...m }); }
   if (merged[0].role !== 'user') merged.shift();
-  const P = PROVIDERS[c.provider], system = SYSTEM(c.knowledge || DEFAULT_KNOWLEDGE, orders, note);
-  let { r, j, out } = await callModel(c, P, system, merged);
+  const P = PROVIDERS[c.provider], opt = { effort: 'medium', max_tokens: 1200 };
+  const system = systemPrompt({ knowledge: c.knowledge || '', orders, note, lang, autos, open, prices, t: now(), designs: designs.map((d, i) => `[D${i + 1}] ${d.title}, Rs ${d.price}${d.size ? ', ' + d.size : ''}`).join('\n') });
+  let { r, j, out } = await callModel(c, P, system, merged, opt);
+  let used = c.model;
+  if (r.status === 429 || r.status === 413 || r.status >= 500) {
+    for (const m of (BACKUP[c.provider] || []).filter((x) => x !== c.model)) {
+      const b = await callModel({ ...c, model: m }, P, system, merged, opt).catch(() => null);
+      if (b && b.r.ok && b.out) { ({ r, j, out } = b); used = m; break; }
+    }
+  }
   /* the model was retired or this key cannot use it: pick one from the key's own model list, remember it, try again */
   let switched = '';
   if (!r.ok && (r.status === 404 || r.status === 400 || r.status === 403) && MODEL_GONE.test(j.error?.message || j.message || '')) {
@@ -291,57 +267,90 @@ export async function aiAnswer(env, { phone, text, thread = [], note = '', dry =
       const next = pickModel(ids.filter((id) => id !== c.model), c.provider);
       if (next) {
         switched = next;
-        ({ r, j, out } = await callModel({ ...c, model: next }, P, system, merged));
+        ({ r, j, out } = await callModel({ ...c, model: next }, P, system, merged, opt));
         if (r.ok && env.DB) { const { putSetting, getSettings } = await import('./settings.js'); const s = await getSettings(env, true); await putSetting(env, 'ai', { ...s.ai, model: next }); }
       }
     } catch (e) { console.error('ai model switch', e.message); }
   }
   if (!r.ok) { const e = new Error(`${P.label.split(' (')[0]} ${r.status}${r.status === 429 ? ' (free limit reached for now)' : ''}: ` + (j.error?.message || j.message || JSON.stringify(j).slice(0, 200))); e.status = r.status; throw e; }
-  out = String(out || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^[\s\S]*<\/think>/, '').trim();
-  /* the model sometimes tags a complete answer with [HANDOFF]: a real hand-off tells the customer a person will reply */
-  let handoff = /\[HANDOFF\]/.test(out) && SAYS_TEAM.test(out);
-  out = out.replace(/\s*\[HANDOFF\]\s*/g, ' ').replace(/\s+$/, '').trim();
-  /* actions the model asked for: only on this phone's own orders */
-  const acts = [...out.matchAll(/\[(TRACK|ADDRESS|CANCEL_REQUEST|CANCEL)\s+#?(\d{3,6})\]/g)].map((m) => ({ kind: m[1], name: '#' + m[2] }));
-  out = out.replace(/\s*\[(TRACK|ADDRESS|CANCEL_REQUEST|CANCEL)\s+#?\d{3,6}\]\s*/g, ' ').trim();
-  if (acts.length && phone && dry) out += '\n\n(dry run, would do: ' + acts.map((x) => x.kind + ' ' + x.name).join(', ') + ')';
+  const res = { usage: j.usage || null, model: switched || used, switched, lang };
+  out = String(out || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^[\s\S]*<\/think>/, '').replace(/\u202f|\u00a0/g, ' ').replace(/\u2011/g, '-').replace(/\*\*/g, '').trim();
+  if (/\[SILENT\]/.test(out)) return { ...res, text: dry ? '(no reply: spam or nothing to answer)' : '', silent: true, handoff: false };
+  let handoff = /\[HANDOFF\]/.test(out);
+  const acts = [...out.matchAll(TOKEN)].map((m) => ({ kind: m[1], name: '#' + m[2], date: m[3] || '' }));
+  const extra = [];
+  const picked = [...new Set([...out.matchAll(/\[D([1-4])\]/g)].map((m) => designs[Number(m[1]) - 1]).filter(Boolean))];
+  for (const d of picked) extra.push(`${d.title}, ₹${d.price}\n${d.url}`);
+  if (/\[SHOP\]/.test(out)) extra.push(SHOP_ALL);
+  if (/\[VIDEO\]/.test(out)) { const { applyVideo } = await import('./apply-guide.js'); extra.push(say('video', lang, { l: applyVideo(env) })); }
+  out = out.replace(TOKEN, ' ').replace(/\s*\[(HANDOFF|SHOP|VIDEO|SILENT|D\d)\]\s*/g, ' ').replace(/\[(TRACK|COURIER|ADDRESS|CANCEL|DATE|PAY)[^\]]*\]/g, ' ').replace(/[ \t]{2,}/g, ' ').replace(/ +([.,!?])/g, '$1').trim();
+  /* nothing may be claimed that nobody did */
+  const claims = stripFalseClaims(out, { cancelledOk: /Status: cancelled/.test(orders) });
+  if (claims.removed.length) { console.log('ai claim removed', JSON.stringify(claims.removed).slice(0, 200)); out = claims.text; if (out.length < 12 && !acts.length && !extra.length) { out = say('team', lang); handoff = true; } }
+  /* a complete answer tagged [HANDOFF] by mistake is not one: a real hand-off tells the customer a person will reply */
+  if (handoff && !SAYS_TEAM.test(out)) { if (out.length > 60 && !/sorry|maaf|माफ|photo|pareshani/i.test(out)) handoff = false; else out = (out ? out + ' ' : '') + say('team', lang).replace(/^[^.।]*[.।]\s*/, ''); }
+  let ask = null, done = '';
+  if (acts.length && phone && dry) extra.push('(dry run, would do: ' + acts.map((x) => x.kind + ' ' + x.name + (x.date ? ' ' + x.date : '')).join(', ') + ')');
   else if (acts.length && phone) {
-    const r = await runActions(env, phone, acts).catch((e) => ({ text: '', handoff: true, err: e.message }));
-    if (r.text) out += '\n\n' + r.text;
-    if (r.handoff) handoff = true;
+    const a = await runActions(env, phone, acts, { lang, asked }).catch((e) => ({ text: '', replace: '', handoff: true, err: e.message }));
+    /* the action's own sentence is the truth: it takes the place of whatever the model wrote */
+    if (a.replace) { out = a.replace; extra.length = 0; }
+    if (a.text) extra.push(a.text);
+    if (a.handoff) handoff = true;
+    ask = a.ask || null; done = a.done || '';
   }
-  if (!out) out = 'Thanks for your message. A team member will reply here shortly.';
-  return { text: out, handoff, usage: j.usage || null, model: switched || c.model, switched };
+  out = [out, ...extra].filter(Boolean).join('\n\n');
+  if (!out && !done) { out = say('team', lang); handoff = true; }
+  return { ...res, text: out, handoff, ask, done };
 }
 
-/** Do what the assistant asked for, on the customer's own orders only. Returns { text, handoff }. */
-export async function runActions(env, phone, acts) {
-  const out = [], seen = new Set();
-  let handoff = false;
-  for (const a of acts.slice(0, 3)) {
+/**
+ * Do what the assistant asked for, on the customer's own orders only. { text } is added under the model's words,
+ * { replace } takes their place, { ask } = we asked "cancel it?", { done } = the answer already went out on its own.
+ * A cancel needs a yes first: `asked` is the order we asked about in the last day (or sure: true).
+ */
+export async function runActions(env, phone, acts, { lang = 'english', asked = '' } = {}) {
+  const add = [], rep = [], seen = new Set();
+  let handoff = false, ask = null, done = '';
+  for (const a of acts.slice(0, 4)) {
     const k = a.kind + a.name; if (seen.has(k)) continue; seen.add(k);
-    const o = await env.DB.prepare(`SELECT o.order_id, o.order_name, o.phone, o.status, o.method, o.advance_paise, o.converted_at, s.stage, s.picked_at, s.delivered_at, s.rto, s.awb
+    const o = await env.DB.prepare(`SELECT o.order_id, o.order_name, o.phone, o.status, o.method, o.advance_paise, o.converted_at, o.contents_json, s.stage, s.picked_at, s.delivered_at, s.rto, s.awb, s.courier, s.provider
         FROM orders o LEFT JOIN shipments s ON s.order_id=o.order_id AND COALESCE(s.status,'')<>'cancelled' WHERE o.order_name=?`).bind(a.name).first();
     if (!o || String(o.phone) !== String(phone)) continue;
     const SC = await import('./self-cancel.js');
-    const pre = SC.cancellable({ ...o, stage: o.awb ? o.stage : '' });
-    if (a.kind === 'TRACK') out.push(`Track ${o.order_name}: ${await SC.trackLink(env, o.order_id)}`);
-    else if (a.kind === 'ADDRESS') {
-      if (pre) { const { addrLink } = await import('./wa-token.js'); out.push(`Change the address for ${o.order_name} here (takes 30 seconds): ${await addrLink(env, o.order_id)}`); }
-      else { out.push(`${o.order_name} is already with the courier, so the address can't be changed online. Send the full new address here and our team will pass it to the courier.`); handoff = true; }
-    } else if (a.kind === 'CANCEL' && SC.codOnly(o)) {
-      if (!pre) { out.push(`${o.order_name} has already been picked up by the courier, so it can't be cancelled now.`); continue; }
+    const pre = o.status !== 'cancelled' && SC.cancellable({ ...o, stage: o.awb ? o.stage : '' }), v = { o: o.order_name };
+    if (a.kind === 'TRACK') add.push(say('track', lang, { ...v, l: await SC.trackLink(env, o.order_id) }));
+    else if (a.kind === 'COURIER') add.push(o.awb ? say('courier', lang, { ...v, l: trackUrlOf(o) }) : say('track', lang, { ...v, l: await SC.trackLink(env, o.order_id) }));
+    else if (a.kind === 'PAY') {
+      if (o.method === 'cod' && !o.converted_at && !o.awb && o.status === 'placed') { const { storePayLink } = await import('./wa-convert.js'); const l = await storePayLink(env, o.order_id).catch(() => ''); if (l) add.push(say('pay', lang, { ...v, l })); }
+    } else if (a.kind === 'ADDRESS') {
+      if (pre) { const { addrLink } = await import('./wa-token.js'); add.push(say('addr', lang, { ...v, l: await addrLink(env, o.order_id) })); }
+      else if (o.status === 'cancelled') rep.push(say('gone', lang, v));
+      else { rep.push(say('addrlate', lang, v)); handoff = true; }
+    } else if (a.kind === 'DATE') {
+      if (!o.awb || o.status === 'cancelled' || ['delivered', 'rto', 'lost'].includes(o.stage)) continue;
+      /* the same day-picker as the "Pick another date" button; it sends its own message */
+      const { handleOcReply } = await import('./wa-oc.js');
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(a.date || '');
+      await handleOcReply(env, { action: ok ? 'DT_DATE' : 'DT_RESCHED', orderId: String(o.order_id), date: a.date, from: '91' + o.phone, phoneId: env.REPLY_ROUTE?.phoneId || '' });
+      done = `[asked which day suits ${o.order_name}]`;
+    } else if (a.kind === 'CANCEL' || a.kind === 'CANCEL_REQUEST') {
+      if (o.status === 'cancelled') { rep.push(say('gone', lang, v)); continue; }
+      if (!SC.codOnly(o)) { rep.push(say('paid', lang, v)); continue; }
+      if (!pre) { rep.push(say('picked', lang, v)); continue; }
+      if (!a.sure && asked !== o.order_name) {
+        let items = ''; try { items = JSON.parse(o.contents_json || '[]').map((c) => c.title).filter(Boolean).slice(0, 2).join(' + ').slice(0, 90); } catch { /* no names */ }
+        rep.push(say('ask', lang, { ...v, i: items ? ` (${items})` : '' })); ask = o.order_name; continue;
+      }
       const { action } = await import('./admin.js');
       const res = (await action('cancel_orders')(env, { ids: [o.order_id] })).results?.[0] || {};
       if (res.ok) {
-        out.push(res.queued ? `Cancelling ${o.order_name} ✅ It will show as cancelled in a few minutes.` : `Order ${o.order_name} is cancelled ✅`);
+        rep.push(say(res.queued ? 'cancelling' : 'cancelled', lang, v));
         try { const { addTags } = await import('./shopify.js'); await addTags(env, `gid://shopify/Order/${o.order_id}`, ['cancelled-by-customer', 'cancel: whatsapp ai']); } catch { /* best effort */ }
-      } else { out.push(`I couldn't cancel ${o.order_name} automatically, our team will do it shortly.`); handoff = true; }
-    } else if (a.kind === 'CANCEL_REQUEST' || a.kind === 'CANCEL') {
-      out.push(`${o.order_name} was paid online, so it can't be cancelled. You can still change the delivery address until it ships.`);
+      } else { rep.push(say('cancelfail', lang, v)); handoff = true; }
     }
   }
-  return { text: out.join('\n'), handoff };
+  return { text: add.join('\n'), replace: rep.join('\n'), handoff, ask, done };
 }
 
 /* ---------------- rate limits, queue, answering ---------------- */
@@ -352,7 +361,7 @@ const WINDOW = 23 * 3600;   // free text is only delivered within 24h of the cus
 
 /** Model calls left right now: { minute, day } (counts every answer attempt that reached the model). */
 export async function budget(env) {
-  const q = (since) => env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE direction='out' AND trigger='ai' AND status NOT IN ('queued','capped','expired','merged') AND ts>?`).bind(now() - since).first();
+  const q = (since) => env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE direction='out' AND trigger='ai' AND status NOT IN ('queued','capped','expired','merged','seen') AND ts>?`).bind(now() - since).first();
   const [m, d] = await Promise.all([q(60), q(86400)]);
   const L = limits(env);
   return { minute: L.rpm - (Number(m?.n) || 0), day: L.rpd - (Number(d?.n) || 0), ...L };
@@ -365,53 +374,133 @@ export async function enqueue(env, phone, route, why = '') {
     .bind(String(phone), route?.via || null, route?.phoneId || null, now(), String(why).slice(0, 200)).run();
 }
 
+/**
+ * Tell the owner a customer needs a person: at once for a new hand-off, and again when that customer writes once more
+ * while nobody has replied, but at most every 3 hours per customer.
+ */
+async function tellOwner(env, phone, text, answer, { again = false } = {}) {
+  const to = String(env.SETTINGS?.wa?.admin_phone || '').replace(/\D/g, '').slice(-10); if (to.length !== 10) return;
+  try {
+    const { claim } = await import('./once.js');
+    if (!(await claim(env, 'handoff-ping:' + phone, 3 * 3600))) return;
+    const link = env.WORKER_URL ? `\nReply here: ${String(env.WORKER_URL).replace(/\/$/, '')}/admin#chat=${phone}` : '';
+    await sendText(env, '91' + to, `Customer +91 ${phone} ${again ? 'is still waiting for a person and wrote again' : 'needs a reply (assistant handed off)'}.\nThey wrote: "${text.slice(0, 300)}"${answer ? `\nAssistant said: "${answer.slice(0, 300)}"` : ''}${link}`);
+  } catch { /* best effort */ }
+}
+
+/**
+ * "Yes" / "no" / "ok" typed under the assistant's own message. It used to be read as "confirm my COD order" (or, for a
+ * bare "no", "cancel it"), so a customer who answered YES to "shall I cancel?" was never cancelled and got the parcel.
+ * Returns true when the message is dealt with.
+ */
+export async function answerToAssistant(env, phone, text, action, inId = 0) {
+  if (!aiOn(env)) return false;
+  const last = await env.DB.prepare(`SELECT id, trigger, template, preview, order_name, ts FROM messages WHERE phone=? AND direction='out' AND ts>? AND preview<>'' AND COALESCE(status,'') NOT IN ('failed','capped','queued','expired','skipped','merged') ORDER BY id DESC LIMIT 1`).bind(String(phone), now() - 86400).first().catch(() => null);
+  if (!last || last.trigger !== 'ai' || /^ndr/.test(last.template || '')) return false;
+  try { const { aiPaused } = await import('./inbox.js'); if (await aiPaused(env, phone)) return false; } catch { /* no table */ }
+  const plain = async () => { if (inId) await env.DB.prepare("UPDATE messages SET template='' WHERE id=?").bind(inId).run().catch(() => {}); };
+  if (last.template === 'ask-cancel' && last.order_name) {
+    const yn = action === 'CONFIRM' && !/confirm/i.test(text) ? 'yes' : /\bconfirm\b/i.test(text) && !/cancel/i.test(text) ? 'no' : yesNo(text);
+    if (yn) {
+      await plain();
+      const lang = /[\u0900-\u097F]/.test(last.preview) ? 'hindi' : /\blikhiye\b/.test(last.preview) ? 'hinglish' : 'english';   // the language we asked in
+      const a = yn === 'no' ? { replace: say('kept', lang, { o: last.order_name }) } : await runActions(env, phone, [{ kind: 'CANCEL', name: last.order_name, sure: true }], { lang }).catch((e) => { console.error('ai cancel', e.message); return { replace: say('cancelfail', lang, { o: last.order_name }), handoff: true }; });
+      const msg = a.replace || say('cancelfail', lang, { o: last.order_name }), handoff = !!a.handoff || !a.replace;
+      const r = await sendText(env, '91' + phone, msg);
+      await logMsg(env, { direction: 'out', phone, trigger: 'ai', template: handoff ? 'handoff' : 'answer', status: r.ok ? 'accepted' : 'failed', orderName: last.order_name, wamid: r.id || '', error: r.ok ? '' : r.error || '', preview: msg });
+      if (handoff) { try { const I = await import('./inbox.js'); await I.openHandoff(env, phone, 'cancel ' + last.order_name, { pause: false }); } catch { /* best effort */ } await tellOwner(env, phone, text, msg); }
+      return true;
+    }
+    return false;
+  }
+  if (action !== 'CONFIRM' && action !== 'CANCEL') return false;
+  if (/cancel|cancle|confirm/i.test(text)) return false;                 // they said which: the order flows handle it
+  /* a COD order that still waits for its YES keeps that meaning, for a yes only */
+  if (action === 'CONFIRM' && (!asksSomething(last.preview) || /confirm/i.test(last.preview))) {
+    const w = await env.DB.prepare("SELECT order_id FROM orders WHERE phone=? AND method='cod' AND status='placed' AND confirmed_at IS NULL AND created_at>? LIMIT 1").bind(String(phone), now() - 7 * 86400).first().catch(() => null);
+    if (w) return false;
+  }
+  await plain();
+  await aiReply(env, phone, text, { msgId: inId });
+  return true;
+}
+
 const withRoute = (env, route) => route ? Object.assign(Object.create(null), env, { REPLY_ROUTE: route }) : env;
 
 /**
  * Answer everything this phone has said since our last answer, in one message. Returns
- * 'replied' | 'handoff' | 'nothing' | 'expired' | 'capped' | 'limited' | 'failed'.
+ * 'replied' | 'handoff' | 'quiet' (nothing to say) | 'nothing' | 'expired' | 'capped' | 'limited' | 'failed'.
  * A reply that Meta refuses as "re-engagement" (131047) is retried once through the other channel.
  */
 export async function answerPhone(env0, phone, { route = null } = {}) {
   /* a person is handling this chat in the dashboard (Chats tab): stay quiet */
   try { const { aiPaused } = await import('./inbox.js'); if (await aiPaused(env0, phone)) return 'paused'; } catch { /* table not there yet: answer */ }
-  const conv = await conversation(env0, phone);
+  let conv = await conversation(env0, phone);
   if (!conv.pending.length) return 'nothing';
+  /* a photo or voice note that is still being read (lib/wa-media.js): give it a moment */
+  for (let k = 0; k < 4 && conv.pending.some((m) => mediaWaiting(m.preview) && Number(m.ts) > now() - 30) && (env0.AI_WAIT_MS ?? 1) !== 0; k++) { await sleep(2500); conv = await conversation(env0, phone); if (!conv.pending.length) return 'nothing'; }
   const last = conv.pending[conv.pending.length - 1];
   if (last.ts < now() - WINDOW) { await logMsg(env0, { direction: 'out', phone, trigger: 'ai', status: 'expired', error: 'more than 23 hours since the customer wrote: WhatsApp will not deliver free text', preview: '' }); return 'expired'; }
-  const n = Number((await env0.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE phone=? AND trigger='ai' AND direction='out' AND status NOT IN ('queued','expired','merged') AND ts>?").bind(String(phone), now() - 86400).first())?.n) || 0;
+  const n = Number((await env0.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE phone=? AND trigger='ai' AND direction='out' AND status NOT IN ('queued','expired','merged','seen') AND ts>?").bind(String(phone), now() - 86400).first())?.n) || 0;
   if (n >= AI_DAILY_CAP) { await logMsg(env0, { direction: 'out', phone, trigger: 'ai', status: 'capped', preview: '' }); return 'capped'; }
   const b = await budget(env0);
   if (b.minute <= 0 || b.day <= 0) return 'limited';
   const r0 = route || conv.route;
   const env = withRoute(env0, r0);
-  const text = conv.pending.map((m) => m.preview).join('\n');
+  const text = conv.pending.map((m) => mediaForModel(m.preview)).join('\n');
+  /* "ok", "thanks", a thumbs up: nothing is being asked, unless our last message asked something */
+  if (conv.pending.every((m) => isAck(m.preview)) && !(conv.last && Number(conv.last.ts) > now() - 86400 && asksSomething(conv.last.preview))) {
+    const lang0 = langOf('', conv.history.filter((m) => m.role === 'user').map((m) => m.content).join('\n'));
+    const thank = say('welcome', lang0);
+    if (conv.last && isThanks(text) && !conv.history.some((m) => m.role === 'assistant' && sameText(m.content, thank))) {
+      const r = await sendText(env, '91' + phone, thank);
+      await logMsg(env, { direction: 'out', phone, trigger: 'ai', template: 'thanks', status: r.ok ? 'accepted' : 'failed', wamid: r.id || '', error: r.ok ? '' : r.error || '', preview: thank });
+      return 'replied';
+    }
+    await logMsg(env0, { direction: 'out', phone, trigger: 'ai', template: 'quiet', status: 'seen', preview: '' });
+    return 'quiet';
+  }
   const waited = now() - conv.pending[0].ts;
   const note = waited > 30 * 60 ? `The customer wrote ${waited > 7200 ? Math.round(waited / 3600) + ' hours' : Math.round(waited / 60) + ' minutes'} ago and is only being answered now: begin with a short apology for the late reply.` : '';
-  let a;
-  try { a = await aiAnswer(env, { phone, text, thread: conv.history, note }); }
+  let a, open = false;
+  try { const I = await import('./inbox.js'); open = await I.handoffOpen(env0, phone); } catch { /* no inbox table */ }
+  const asked = conv.last && conv.last.template === 'ask-cancel' && Number(conv.last.ts) > now() - 86400 ? (/#\d{3,6}/.exec(conv.last.preview) || [''])[0] : '';
+  try { a = await aiAnswer(env, { phone, text, thread: conv.history, note, autos: conv.autos, open: open && conv.handoffs > 0, asked }); }
   catch (e) {
     if (e.status === 429) return 'limited';
     await logMsg(env, { direction: 'out', phone, trigger: 'ai', status: 'failed', error: String(e.message || e), preview: '' });
     return 'failed';
   }
+  /* spam, or the day-picker already answered: only note that this message is dealt with */
+  if (a.silent || a.done) {
+    await logMsg(env, { direction: 'out', phone, trigger: 'ai', template: a.silent ? 'quiet' : 'answer', status: a.silent ? 'seen' : 'accepted', preview: a.done || '' });
+    return a.silent ? 'quiet' : 'replied';
+  }
+  /* the team has been told already: say so once more in other words, then stay quiet instead of repeating it */
+  const said = conv.history.filter((m) => m.role === 'assistant').slice(-4).some((m) => sameText(m.content, a.text));
+  if (a.handoff && conv.handoffs >= 1 && (said || onlyTeam(a.text))) {
+    const again = say('again', a.lang);
+    if (conv.history.some((m) => m.role === 'assistant' && sameText(m.content, again))) {
+      await logMsg(env0, { direction: 'out', phone, trigger: 'ai', template: 'quiet', status: 'seen', preview: '' });
+      await tellOwner(env0, phone, text, '', { again: true });
+      return 'quiet';
+    }
+    a.text = again;
+  }
   let res = await sendText(env, '91' + phone, a.text);
   let used = r0;
+  if (res.skipped) { await logMsg(env, { direction: 'out', phone, trigger: 'ai', template: 'quiet', status: 'seen', preview: '' }); return 'quiet'; }   // the very same text went out a minute ago
   if (!res.ok && /131047|re-engagement/i.test(res.error || '')) {
     /* the customer wrote to the other channel: try it once */
     const alt = (r0?.via || (env0.SETTINGS?.wa?.transport === 'g4w' ? 'g4w' : 'meta')) === 'g4w' ? { via: 'meta', phoneId: '' } : (env0.G4W_API_KEY && env0.G4W_SECURE_KEY ? { via: 'g4w', phoneId: '' } : null);
     if (alt) { const r2 = await sendText(withRoute(env0, alt), '91' + phone, a.text); if (r2.ok) { res = r2; used = alt; } }
   }
-  await logMsg(env, { direction: 'out', phone, trigger: 'ai', template: a.handoff ? 'handoff' : 'answer', status: !res.ok ? 'failed' : a.handoff ? 'handoff' : 'accepted', wamid: res.id || '', error: res.ok ? '' : `${res.via}${used?.phoneId ? ' ' + used.phoneId : ''}: ${res.error}`, preview: a.text });
+  await logMsg(env, { direction: 'out', phone, trigger: 'ai', template: a.ask ? 'ask-cancel' : a.handoff ? 'handoff' : 'answer', orderName: a.ask || '', status: !res.ok ? 'failed' : a.handoff ? 'handoff' : 'accepted', wamid: res.id || '', error: res.ok ? '' : `${res.via}${used?.phoneId ? ' ' + used.phoneId : ''}: ${res.error}`, preview: a.text });
   if (!res.ok) return 'failed';
-  let pinged = false;
   if (a.handoff) {
-    /* the assistant keeps answering (no pause): the chat is flagged for the team, the owner is pinged once per open hand-off */
-    try { const I = await import('./inbox.js'); pinged = await I.handoffOpen(env0, phone); await I.openHandoff(env0, phone, text.slice(0, 200), { pause: false }); } catch (e) { console.error('handoff', e.message); }
-  }
-  if (a.handoff && !pinged && env0.SETTINGS?.wa?.admin_phone) {
-    const link = env0.WORKER_URL ? `\nReply here: ${String(env0.WORKER_URL).replace(/\/$/, '')}/admin#chat=${phone}` : '';
-    try { await sendText(env0, '91' + String(env0.SETTINGS.wa.admin_phone).replace(/\D/g, '').slice(-10), `Customer +91 ${phone} needs a reply (assistant handed off).\nThey wrote: "${text.slice(0, 300)}"\nAssistant said: "${a.text.slice(0, 300)}"${link}`); } catch { /* best effort */ }
+    /* the assistant keeps answering (no pause); the chat is flagged for the team */
+    try { const I = await import('./inbox.js'); await I.openHandoff(env0, phone, text.slice(0, 200), { pause: false }); } catch (e) { console.error('handoff', e.message); }
+    await tellOwner(env0, phone, text, a.text, { again: open });
   }
   return a.handoff ? 'handoff' : 'replied';
 }

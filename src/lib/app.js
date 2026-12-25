@@ -656,7 +656,13 @@ async function handleWa(req, env, ctx, pre) {
         if (/^(CONFIRM|CANCEL|ADDR_OK|ADDR_EDIT|NDR_YES|NDR_NO|OC_OK|OC_PAY|OC_CANCEL|OC_KEEP|OC_CANCEL_YES|DT_OK|DT_RESCHED|DT_DATE):/.test(p)) continue;
         const text = m.button?.text || m.interactive?.button_reply?.title || m.text?.body || '';
         const from = String(m.from || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-        if (text && /^\d{10}$/.test(from)) others.push({ from, text: String(text).slice(0, 300), via: 'meta', phoneId: String(c.value?.metadata?.phone_number_id || '') });
+        const phoneId = String(c.value?.metadata?.phone_number_id || '');
+        if (text && /^\d{10}$/.test(from)) others.push({ from, text: String(text).slice(0, 1000), via: 'meta', phoneId });
+        else if (!text && /^\d{10}$/.test(from)) {
+          /* photos and voice notes were dropped here until 25 Dec 2026 */
+          const M = await import('./wa-media.js'), md = M.mediaOf(m);
+          if (md) { const link = md.id ? await M.mediaLink(env, md.id) : ''; others.push({ from, text: M.mediaPreview(md, link), media: md, link, via: 'meta', phoneId }); }
+        }
       }
       if (others.length) { const { processInbound } = await import('./wa-g4w.js'); await processInbound(env, others); }
       /* [Yes, deliver it] / [No, cancel order] on the refused-delivery question (lib/ndr-ask.js) */
@@ -709,6 +715,7 @@ export async function handle(req, env0, ctx) {
       return pr;
     }
     if (path === '/api/wa/webhook') return await handleWa(req, env, ctx);
+    if (path === '/api/wa/media' && req.method === 'GET') { const { serveMedia } = await import('./wa-media.js'); return await serveMedia(env, url); }
     if (path === '/api/interakt/webhook' && req.method === 'POST') return await handleInterakt(req, env, ctx);
     /* creator program: apply, WhatsApp-code login and the creator's dashboard (lib/creators.js); /c/CODE counts a link open */
     /* Instagram comment -> DM: Meta webhook and the login callback (lib/ig-dm.js) */

@@ -251,6 +251,8 @@ async function say(env, ctx, text, kind, buttons = [], trigger = 'ai') {
   return r;
 }
 
+/* wants another day but does not say which */
+export const RESCHED = /\b(change|another|different|other|reschedul\w*|postpone|badal\w*|dusr[ae]|agle)\b.{0,25}\b(date|day|din|time|tarikh)\b|\b(date|day|din|tarikh)\b.{0,15}\b(change|badal\w*)\b|\breschedul\w*\b/i;
 const yesNo = (orderId) => [{ id: `NDR_YES:${orderId}`, title: 'Yes, deliver it' }, { id: `NDR_NO:${orderId}`, title: 'No, cancel order' }];
 
 /* ---------------- acting ---------------- */
@@ -341,11 +343,11 @@ async function answerOther(env, ctx, text) {
   if (W && W.aiOn(env)) {
     const note = `This customer's order ${ctx.order_name} is in a failed-delivery situation. ${state} Amount to pay at delivery: ${due ? rupees(due) : 'nothing, it is prepaid'}.
 Goal: get the parcel delivered. Answer their message briefly and kindly from the store knowledge, then ${booked ? 'remind them of the booked day and ask them to keep their phone on' : 'ask them to reply YES for delivery on the next working day, or to tell you a day, a new address or another number for the courier'}.
-Never threaten, never invent offers, discounts or dates. Do not say a team member will reply and do not use [HANDOFF]: you handle this chat. If they want to cancel, tell them to reply CANCEL.`;
+Never threaten, never invent offers, discounts or dates. Do not use [HANDOFF], [CANCEL] or [ADDRESS] here: a new address or number can simply be typed in this chat. If they want to cancel, tell them to reply CANCEL.`;
     try {
       const a = await W.aiAnswer(env, { phone: ctx.phone, text, note });
-      await say(env, ctx, a.text.replace(/a team member will[^.]*\.?/gi, '').trim() || a.text, 'ndr-answer');
-      return;
+      if (a.done || a.silent) { await logMsg(env, { direction: 'out', phone: ctx.phone, trigger: 'ai', template: 'ndr-answer', status: a.silent ? 'seen' : 'accepted', orderName: ctx.order_name, preview: a.done || '' }); return; }
+      if (a.text) { await say(env, ctx, a.text.replace(/a team member will[^.]*\.?/gi, '').trim() || a.text, 'ndr-answer'); return; }
     } catch (e) { console.error('ndr ai', e.message); }
   }
   const msg = booked
@@ -372,8 +374,22 @@ export async function handleNdrMessage(env, phone, text, action = null) {
     const started = Math.max(Number(ctx.ndr?.first_seen || 0), Number(ctx.ndr_asked_at || 0), Number(ctx.ndr_save_at || 0));
     if (p && !p.confirmed_at && p.status === 'placed' && Number(p.sent_at) > started) return false;
   }
+  if (!action) {
+    /* "not working", "one tattoo is missing", "I want a replacement": about the product, never a reason to send this
+       parcel back or to book it again (order #2901 was cancelled that way); the assistant answers it */
+    const { COMPLAINT } = await import('./wa-brain.js');
+    if (COMPLAINT.test(text)) return false;
+    /* "change the delivery date" without a day: show the days to pick from */
+    if (RESCHED.test(text) && !parseDay(text)) {
+      const { handleOcReply } = await import('./wa-oc.js');
+      await handleOcReply(env, { action: 'DT_RESCHED', orderId: String(ctx.order_id), from: '91' + ctx.phone, phoneId: env.REPLY_ROUTE?.phoneId || '' });
+      await logMsg(env, { direction: 'out', phone: ctx.phone, trigger: 'ai', template: 'ndr-dates', status: 'accepted', orderName: ctx.order_name, preview: `[asked which day suits ${ctx.order_name}]` });
+      return true;
+    }
+  }
   let rd;
-  if (action === 'REATTEMPT' || action === 'CONFIRM') rd = { intent: 'deliver' };
+  if (!action && /^\W*(please |pls |plz |sir |bro )*(call|phone|ring) (me|karo|kijiye|kariye|now|back|kro)\b[^?]{0,20}$/i.test(String(text || ''))) rd = { intent: 'question' };
+  else if (action === 'REATTEMPT' || action === 'CONFIRM') rd = { intent: 'deliver' };
   else if (action === 'RETURN' || action === 'CANCEL') rd = { intent: 'return', objection: '' };
   else rd = await readReply(env, ctx, text);
   if (rd.intent === 'deliver') await deliverAgain(env, ctx, { ...rd, via: rd.by === 'ai' ? 'ai' : 'reply' });
