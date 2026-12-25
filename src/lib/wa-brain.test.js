@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { langOf, isAck, asksSomething, yesNo, sameText, stripFalseClaims, eddText, nowLine, COMPLAINT, systemPrompt, say } from './wa-brain.js';
-import { matchDesigns, rowOf, wantsDesign, priceLine } from './wa-designs.js';
+import { matchDesigns, similarDesigns, rowOf, wantsDesign, priceLine } from './wa-designs.js';
 import { mediaOf, mediaPreview, mediaForModel, mediaWaiting, mediaLink, serveMedia } from './wa-media.js';
 import { RESCHED } from './ndr-pilot.js';
 
@@ -53,6 +53,7 @@ test('designs: by name, by body part, in Hindi words; not for order questions', 
   assert.equal(matchDesigns('Eagle for neck', rows)[0].title, 'Tribal Eagle Tattoo'); assert.equal(rows[0].size, '6 x 10 cm');
   assert.equal(matchDesigns('Ganpati', rows)[0].title, 'Om Mandala Tattoo'); assert.equal(matchDesigns('sher wala dikhao', rows)[0].title, 'Couple Lion Tattoo');
   assert.deepEqual(matchDesigns('where is my eagle order', rows), []); assert.deepEqual(matchDesigns('Price kya hai', rows), []); assert.ok(!wantsDesign('call me'));
+  assert.deepEqual(matchDesigns('Buddha', rows), []); assert.equal(similarDesigns('Buddha', rows)[0].title, 'Om Mandala Tattoo'); assert.deepEqual(similarDesigns('Price kya hai', rows), []);
   assert.match(priceLine(rows), /most cost Rs 444, all between Rs 444 and Rs 777/);
 });
 test('photos and voice notes: read from the webhook, link signed, model text has no link', async () => {

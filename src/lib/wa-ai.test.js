@@ -294,3 +294,13 @@ test('spam gets silence', async () => {
   const w = world({ answer: '[SILENT]' });
   try { assert.equal(await aiReply(w.env, '9999999999', 'plain', { msgId: w.inbound('9999999999', 'Earn 5000 daily join https://spam.example') }), 'quiet'); assert.equal(w.sent.length, 0); } finally { w.done(); }
 });
+
+test('a returned parcel is never called "on the way"; a question is asked before the team is called, money goes to them at once', async () => {
+  const w = world({ orders: [order({ stage: 'rto', awb: 'A1', picked_at: 1 })], answer: 'Sorry! Photo bhej sakte hain? [HANDOFF]' });
+  try {
+    const t = await customerOrders(w.env, '9999999999');
+    assert.match(t, /COMING BACK TO US.*will NOT reach.*order again/); assert.doesNotMatch(t, /\[(DATE|CANCEL|ADDRESS|COURIER) /);
+    assert.equal((await aiAnswer(w.env, { phone: '9999999999', text: 'galat design aaya' })).handoff, false);
+    assert.equal((await aiAnswer(w.env, { phone: '9999999999', text: 'paise kat gaye order nahi hua' })).handoff, true);
+  } finally { w.done(); }
+});
