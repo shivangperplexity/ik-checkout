@@ -234,6 +234,12 @@ test('cancel: asks once, a typed YES cancels (and is not read as "confirm my ord
     assert.equal(w.msgs.at(-1).template, 'ask-cancel'); assert.equal(w.msgs.at(-1).order_name, '#1601');
     await processInbound(w.env, [{ from: '9999999999', text: 'No', via: 'meta', phoneId: 'P1' }]);
     assert.match(w.sent[1].text.body, /waisa hi rahega/); assert.equal(w.api.length, 1, 'no model call for the no');
+    /* asked again, this time YES: goes to the cancel, never to "confirmed" */
+    await processInbound(w.env, [{ from: '9999999999', text: 'nahi mujhe cancel hi karwana hai yaar', via: 'meta', phoneId: 'P1' }]);
+    assert.equal(w.msgs.at(-1).template, 'ask-cancel');
+    await processInbound(w.env, [{ from: '9999999999', text: 'Yes', via: 'meta', phoneId: 'P1' }]);
+    const said = w.sent.filter((m) => m.to === '919999999999').at(-1).text.body;
+    assert.match(said, /#1601.*cancel/); assert.doesNotMatch(said, /confirmed|YES likhiye/); assert.equal(w.api.length, 2);
   } finally { w.done(); }
 });
 test('"Yes" to the assistant\'s own question goes to the assistant', async () => {
