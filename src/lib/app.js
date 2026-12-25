@@ -190,10 +190,17 @@ async function handleOrder(req, env, ctx) {
   /* 60 an hour: many shoppers on one mobile network share an IP, and at 20 real buyers were turned away (25 people, Nov 2026) */
   if (!(await rateLimit(env, ip, 60))) return json({ ok: false, error: 'Too many attempts, please try again later' }, 429);
   const b = await req.json();
-  const method = b.method === 'prepaid' ? 'prepaid' : 'cod';
-  const wantPartial = b.method === 'partial';
   const idem = String(b.idem || '').slice(0, 64);
   if (!idem) return json({ ok: false, error: 'bad request' }, 400);
+  /* One order attempt at a time per checkout. 25 Dec 2026, #3647: "Pay online" was tapped 2 seconds after "Cash on delivery",
+     both ran side by side and the COD order was written down as prepaid. The second tap now waits for the first. */
+  const { claim, release } = await import('./once.js'), lock = 'order:' + idem;
+  if (!(await claim(env, lock, 45))) return json({ ok: false, busy: true, error: 'Your order is already being placed. Please wait a few seconds.' }, 409);
+  try { return await placeOrder(req, env, ctx, b, idem, ip); } finally { await release(env, lock); }
+}
+async function placeOrder(req, env, ctx, b, idem, ip) {
+  const method = b.method === 'prepaid' ? 'prepaid' : 'cod';
+  const wantPartial = b.method === 'partial';
 
   const prior = env.DB && (await env.DB.prepare('SELECT * FROM orders WHERE idem=?').bind(idem).first());
   if (prior && prior.status !== 'failed') return json(await replayResponse(env, prior));
@@ -374,12 +381,16 @@ async function handleOrder(req, env, ctx) {
   return json({ ok: true, method, orderName: order.name, statusUrl: order.statusPageUrl, eventId, value: Number(rupees(await valueFor(env, { phone: buyer.phone, method, advancePaise: partial?.advance, paise: draft.total }))), otp_verified: otpOk });
 }
 
-async function saveOrder(env, r, order, status) {
+/* A second try of the same checkout replaces everything the first one wrote (how they pay, address, items), but a try that
+   is only "waiting for payment" never overwrites an order that already exists in Shopify. */
+export async function saveOrder(env, r, order, status) {
   if (!env.DB) return;
   await env.DB.prepare(
     `INSERT INTO orders (idem,txnid,event_id,draft_id,order_id,order_gid,order_name,status_url,method,total_paise,phone,email,first_name,last_name,city,state_code,pincode,fbp,fbc,source_url,contents_json,status,created_at,advance_paise,partial_reason)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(idem) DO UPDATE SET txnid=excluded.txnid,event_id=excluded.event_id,draft_id=excluded.draft_id,order_id=excluded.order_id,order_gid=excluded.order_gid,order_name=excluded.order_name,status_url=excluded.status_url,total_paise=excluded.total_paise,status=excluded.status,advance_paise=excluded.advance_paise,partial_reason=excluded.partial_reason`,
+     ON CONFLICT(idem) DO UPDATE SET txnid=excluded.txnid,event_id=excluded.event_id,draft_id=excluded.draft_id,order_id=excluded.order_id,order_gid=excluded.order_gid,order_name=excluded.order_name,status_url=excluded.status_url,total_paise=excluded.total_paise,status=excluded.status,advance_paise=excluded.advance_paise,partial_reason=excluded.partial_reason,
+       method=excluded.method,phone=excluded.phone,email=excluded.email,first_name=excluded.first_name,last_name=excluded.last_name,city=excluded.city,state_code=excluded.state_code,pincode=excluded.pincode,contents_json=excluded.contents_json
+     WHERE orders.order_id IS NULL OR excluded.order_id IS NOT NULL`,
   )
     .bind(r.idem, r.txnid, r.eventId, r.draftId, order?.legacyResourceId || null, order?.id || null, order?.name || null, order?.statusPageUrl || null, r.method, r.total, r.buyer.phone, r.buyer.email, r.buyer.firstName, r.buyer.lastName, r.buyer.city, stateCode(r.buyer.state), r.buyer.pincode, r.a.fbp || null, r.a.fbc || null, r.sourceUrl, JSON.stringify(r.contents), status, now(), r.advance || null, r.partialReason || null)
     .run();

@@ -28,6 +28,17 @@ export function methodOf(o) {
   return String(o.displayFinancialStatus || '').toUpperCase() === 'PAID' ? 'prepaid' : 'cod';
 }
 
+/**
+ * Shopify says "COD, nothing received" but our own row says prepaid (#3647, 25 Dec 2026): the courier would not collect the
+ * cash. Shopify is right; correct our row. Orders paid online later (converted_at) or with an advance are left alone.
+ */
+export async function healMethod(env, o, tags) {
+  if (!tags.includes('cod') || tags.includes('prepaid') || o.cancelledAt || String(o.displayFinancialStatus).toUpperCase() !== 'PENDING' || Number(o.totalReceivedSet?.shopMoney?.amount) > 0) return false;
+  const r = await env.DB.prepare("UPDATE orders SET method='cod' WHERE order_id=? AND method='prepaid' AND converted_at IS NULL AND COALESCE(advance_paise,0)=0 RETURNING order_name").bind(String(o.legacyResourceId)).first().catch(() => null);
+  if (r) console.error('order was prepaid here but COD in Shopify, corrected', o.name);
+  return !!r;
+}
+
 export async function importShopifyOrders(env, { days = 3, only = '' } = {}) {
   if (!env.DB) return { skipped: true };
   await env.DB.prepare('ALTER TABLE orders ADD COLUMN IF NOT EXISTS page_url TEXT').run().catch(() => {});
@@ -37,6 +48,7 @@ export async function importShopifyOrders(env, { days = 3, only = '' } = {}) {
   const out = { seen: list.length, added: [], ...(only ? { found: list.map((o) => ({ name: o.name, src: o.sourceName, fin: o.displayFinancialStatus, tags: o.tags, cancelled: o.cancelledAt })) } : {}) };
   for (const o of list) {
     const tags = (o.tags || []).map((t) => String(t).toLowerCase());
+    if (await healMethod(env, o, tags)) (out.healed ||= []).push(o.name);
     /* IK Checkout's own orders carry the ik-checkout tag (barter / partial ones are draft orders) */
     if (o.cancelledAt || String(o.displayFinancialStatus).toUpperCase() === 'VOIDED' || (o.sourceName === 'shopify_draft_order' && !tags.some((t) => t.startsWith('reopened-from'))) || (tags.includes('ik-checkout') && !tags.some((t) => t.startsWith('reopened-from'))) || tags.some((t) => t.startsWith('barter'))) continue;
     /* give a just-placed order a couple of minutes, so a checkout that writes its own row first always wins */
