@@ -115,8 +115,18 @@ export async function processInbound(env0, msgs) {
   for (const m of msgs) {
     /* everything sent back in this conversation leaves from the number the customer wrote to */
     const env = m.via ? Object.assign(Object.create(null), env0, { REPLY_ROUTE: { via: m.via, phoneId: m.phoneId || '' } }) : env0;
-    const action = replyAction(m.text);
+    const action = m.media ? null : replyAction(m.text);
     const inId = await logMsg(env, { direction: 'in', phone: m.from, trigger: 'reply', template: action || '', status: 'received', wamid: m.via ? `in:${m.via}${m.phoneId ? ':' + m.phoneId : ''}` : '', preview: m.text });
+    /* a photo, voice note or location: read it, note what it shows in the chat, and let the assistant answer (lib/wa-media.js) */
+    if (m.media) {
+      try {
+        const M = await import('./wa-media.js');
+        const seen = await M.readMedia(env, m.media);
+        if (seen && inId) await env.DB.prepare('UPDATE messages SET preview=? WHERE id=?').bind(M.mediaPreview(m.media, m.link || '', seen), Number(inId)).run();
+        const { aiReply } = await import('./wa-ai.js'); await aiReply(env, m.from, m.text, { msgId: Number(inId) || 0 });
+      } catch (e) { console.error('wa media', e.message); }
+      continue;
+    }
     if (action === 'STOP') {
       await env.DB.prepare('INSERT INTO wa_optout (phone, at) VALUES (?,?) ON CONFLICT(phone) DO UPDATE SET at=excluded.at').bind(m.from, now()).run();
       await sendText(env, '91' + m.from, 'You will not get offers from Ink Kulture on WhatsApp any more. Order updates still come here. Reply START to undo.');
@@ -127,6 +137,8 @@ export async function processInbound(env0, msgs) {
       await sendText(env, '91' + m.from, 'Done, you are subscribed to Ink Kulture updates again.');
       continue;
     }
+    /* a yes / no / ok that answers the assistant's own question (lib/wa-ai.js) */
+    try { const { answerToAssistant } = await import('./wa-ai.js'); if (await answerToAssistant(env, m.from, m.text, action, Number(inId) || 0)) continue; } catch (e) { console.error('answer to assistant', e.message); }
     /* we asked for the complete address (lib/addr-ask.js): the reply is tagged for the owner to read, never parsed */
     if (action !== 'CANCEL') {
       try { const { markAddressReply } = await import('./addr-ask.js'); if (await markAddressReply(env, m.from, m.text)) continue; } catch (e) { console.error('addr reply', e.message); }
