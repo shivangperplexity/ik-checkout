@@ -49,11 +49,30 @@ export function matchDesigns(text, rows, n = 4) {
   const want = [...new Set(toks(text).filter((w) => !STOP.has(w)).map(norm).filter((w) => !STOP.has(w) && w.length > 1))].slice(0, 12);
   if (!want.length) return [];
   const subject = want.filter((w) => !PLACE.has(w));
+  const about = (r) => subject.some((w) => r.inTitle.has(w) || r.inTags.has(w));
+  if (subject.length && !rows.some((r) => r.available && about(r))) return [];   // "Buddha for the neck": no Buddha, so no neck designs passed off as one
   return rows.filter((r) => r.available).map((r) => {
     let s = 0; for (const w of want) s += r.inTitle.has(w) ? 3 : r.inTags.has(w) ? 2 : 0;
-    if (subject.length && !subject.some((w) => r.inTitle.has(w) || r.inTags.has(w)) && !want.some((w) => PLACE.has(w))) s = 0;
+    if (subject.length && !about(r)) s = 0;
     return { r, s: s ? s + (r.best ? 0.5 : 0) : 0 };
   }).filter((x) => x.s >= 2).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
+}
+
+/* nothing with that name: the nearest family we do sell (Ganpati -> spiritual, dog -> animals) */
+const FAMILY = [
+  ['spiritual', /\b(ganpati|ganesh\w*|ganapati|bappa|krishna|kanha|ram|sita|radha|durga|kali|lakshmi|laxmi|saraswati|vishnu|buddha|sai|balaji|khatu|shyam|jagannath|khanda|waheguru|jesus|cross|allah|god|bhagwan|devi|mata)\b/i],
+  ['animal', /\b(lion|sher|tiger|wolf|dog|cat|bird|eagle|horse|elephant|hathi|panther|owl|bear|deer|scorpion|bichh?u|shark|fish|animal|janwar)\b/i],
+  ['flower', /\b(flower|phool|rose|gulab|lotus|kamal|lily|sunflower|leaf|tree|floral)\b/i],
+  ['couple', /\b(couple|girlfriend|boyfriend|husband|wife|anniversary|matching)\b/i],
+  ['script', /\b(quote|quotes|word|words|name|naam|text|letter|initial|shayari)\b/i],
+];
+export function similarDesigns(text, rows, n = 3) {
+  if (!wantsDesign(text)) return [];
+  const f = FAMILY.find(([, re]) => re.test(String(text || '')));
+  if (!f) return [];
+  const fam = rows.filter((r) => r.available && r.inTags.has(norm(f[0])));
+  const gods = (r) => f[0] === 'spiritual' && ['shiv', 'om', 'trishul', 'hanuman', 'krishna', 'ram', 'durga', 'swastik'].some((w) => r.inTitle.has(w));
+  return fam.sort((a, b) => gods(b) - gods(a) || b.best - a.best).slice(0, n);
 }
 
 /** "227 designs, most cost Rs 444 (from Rs 444 to Rs 999)" */

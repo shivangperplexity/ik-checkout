@@ -24,7 +24,7 @@ import { STAGES, LABEL as STAGE_LABEL } from './ship-status.js';
 import { cancellable } from './self-cancel.js';
 import { KNOWLEDGE, systemPrompt, langOf, say, isAck, isThanks, asksSomething, yesNo, sameText, stripFalseClaims, eddText } from './wa-brain.js';
 import { mediaForModel, mediaWaiting } from './wa-media.js';
-import { catalogue, matchDesigns, priceLine, wantsDesign, SHOP_ALL } from './wa-designs.js';
+import { catalogue, matchDesigns, similarDesigns, priceLine, wantsDesign, SHOP_ALL } from './wa-designs.js';
 
 const now = () => Math.floor(Date.now() / 1000);
 const AI_DAILY_CAP = 25;
@@ -76,6 +76,8 @@ function orderLine(r, live) {
   let items = ''; try { items = JSON.parse(r.contents_json || '[]').map((c) => `${c.title || c.sku || 'item'} x${c.quantity || 1}`).join(', ').slice(0, 160); } catch { items = ''; }
   let state;
   if (r.status === 'cancelled') state = 'cancelled';
+  else if (r.awb && r.stage === 'rto') state = `COMING BACK TO US with ${r.courier || 'the courier'}: the delivery did not work out, so this parcel is being returned and will NOT reach the customer (never say it is on the way to them). ${r.method === 'cod' && !(Number(r.advance_paise) > 0) && !r.converted_at ? 'Nothing to pay; if they still want the tattoos they can order again on inkkulture.in' : 'It was paid online: say sorry and end with [HANDOFF] so the team sorts it out'}`;
+  else if (r.awb && r.stage === 'lost') state = 'LOST by the courier: say sorry and end with [HANDOFF]';
   else if (r.awb && r.stage && STAGES.includes(r.stage)) {
     const edd = (live && live.edd) || r.edd;
     state = `shipped with ${r.courier || 'our courier'}, AWB ${r.awb}: ${STAGE_LABEL[r.stage] || r.stage}`
@@ -243,14 +245,15 @@ export async function aiAnswer(env, { phone, text, thread = [], note = '', dry =
   const before = thread.filter((m) => m.role === 'user').map((m) => m.content).join('\n');
   const lang = langOf(String(text).replace(/\(the customer sent[^)]*\)/g, ' '), before);
   /* designs and prices from the shop itself, only when the message is about choosing one */
-  let designs = [], prices = '';
-  if (wantsDesign(text)) { const rows = await catalogue(); prices = priceLine(rows); designs = matchDesigns(text, rows); if (!designs.length && String(text).length < 25) designs = matchDesigns(before.slice(-200), rows); }
+  let designs = [], prices = '', near = false;
+  if (wantsDesign(text)) { const rows = await catalogue(); prices = priceLine(rows); designs = matchDesigns(text, rows); if (!designs.length && String(text).length < 25) designs = matchDesigns(before.slice(-200), rows);
+    if (!designs.length) { designs = similarDesigns(text, rows); near = designs.length > 0; } }
   /* the API wants alternating roles: merge neighbours of the same role */
   const merged = [];
   for (const m of msgs) { const last = merged[merged.length - 1]; if (last && last.role === m.role) last.content += '\n' + m.content; else merged.push({ ...m }); }
   if (merged[0].role !== 'user') merged.shift();
   const P = PROVIDERS[c.provider], opt = { effort: 'medium', max_tokens: 1200 };
-  const system = systemPrompt({ knowledge: c.knowledge || '', orders, note, lang, autos, open, prices, t: now(), designs: designs.map((d, i) => `[D${i + 1}] ${d.title}, Rs ${d.price}${d.size ? ', ' + d.size : ''}`).join('\n') });
+  const system = systemPrompt({ knowledge: c.knowledge || '', orders, note, lang, autos, open, prices, t: now(), designs: (near ? 'We do NOT have exactly what they asked for. Say so, then offer these, the closest ones we have:\n' : '') + designs.map((d, i) => `[D${i + 1}] ${d.title}, Rs ${d.price}${d.size ? ', ' + d.size : ''}`).join('\n') });
   let { r, j, out } = await callModel(c, P, system, merged, opt);
   let used = c.model;
   if (r.status === 429 || r.status === 413 || r.status >= 500) {
@@ -274,7 +277,7 @@ export async function aiAnswer(env, { phone, text, thread = [], note = '', dry =
   }
   if (!r.ok) { const e = new Error(`${P.label.split(' (')[0]} ${r.status}${r.status === 429 ? ' (free limit reached for now)' : ''}: ` + (j.error?.message || j.message || JSON.stringify(j).slice(0, 200))); e.status = r.status; throw e; }
   const res = { usage: j.usage || null, model: switched || used, switched, lang };
-  out = String(out || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^[\s\S]*<\/think>/, '').replace(/\u202f|\u00a0/g, ' ').replace(/\u2011/g, '-').replace(/\*\*/g, '').trim();
+  out = String(out || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^[\s\S]*<\/think>/, '').replace(/\u202f|\u00a0/g, ' ').replace(/\u2011/g, '-').replace(/\*\*/g, '').replace(/\s*—\s*|\s+–\s+/g, ', ').trim();
   if (/\[SILENT\]/.test(out)) return { ...res, text: dry ? '(no reply: spam or nothing to answer)' : '', silent: true, handoff: false };
   let handoff = /\[HANDOFF\]/.test(out);
   const acts = [...out.matchAll(TOKEN)].map((m) => ({ kind: m[1], name: '#' + m[2], date: m[3] || '' }));
@@ -288,6 +291,8 @@ export async function aiAnswer(env, { phone, text, thread = [], note = '', dry =
   const claims = stripFalseClaims(out, { cancelledOk: /Status: cancelled/.test(orders) });
   if (claims.removed.length) { console.log('ai claim removed', JSON.stringify(claims.removed).slice(0, 200)); out = claims.text; if (out.length < 12 && !acts.length && !extra.length) { out = say('team', lang); handoff = true; } }
   /* a complete answer tagged [HANDOFF] by mistake is not one: a real hand-off tells the customer a person will reply */
+  /* still asking the customer something (a photo, how long ago): hand over once they have answered, unless it is about money */
+  if (handoff && /\?\s*$/.test(out) && !/\b(paise|paisa|payment|paid|refund|money|deduct\w*|kat (gaye|gaya|gye|gya)|upi)\b/i.test(String(text))) handoff = false;
   if (handoff && !SAYS_TEAM.test(out)) { if (out.length > 60 && !/sorry|maaf|माफ|photo|pareshani/i.test(out)) handoff = false; else out = (out ? out + ' ' : '') + say('team', lang).replace(/^[^.।]*[.।]\s*/, ''); }
   let ask = null, done = '';
   if (acts.length && phone && dry) extra.push('(dry run, would do: ' + acts.map((x) => x.kind + ' ' + x.name + (x.date ? ' ' + x.date : '')).join(', ') + ')');
