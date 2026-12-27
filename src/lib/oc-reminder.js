@@ -11,7 +11,8 @@ const now = () => Math.floor(Date.now() / 1000);
 export const AFTER = 4 * 3600, MAX_AGE = 72 * 3600, CANCEL_AFTER = 4 * 3600;
 export const FINAL = 'ik_order_confirm_final_v1';
 
-export async function ocReminders(env, { max = 20, t = now() } = {}) {
+/* after: how old the order must be (the owner can ask for the reminder earlier: agent act=oc_remind_now); dry: only list */
+export async function ocReminders(env, { max = 20, t = now(), after = AFTER, dry = false } = {}) {
   const { triggerConfig } = await import('./settings.js');
   const cfg = triggerConfig(env, 'order_confirm_reminder');
   if (!cfg.enabled) return { skipped: 'off' };
@@ -24,7 +25,8 @@ export async function ocReminders(env, { max = 20, t = now() } = {}) {
       AND EXISTS (SELECT 1 FROM messages m WHERE m.order_name=o.order_name AND m.direction='out' AND m.trigger='order_confirm' AND m.status IN ('sent','delivered','read'))
       AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.order_name=o.order_name AND m.direction='in')
       AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id=o.order_id AND LENGTH(COALESCE(s.awb,''))>0 AND COALESCE(s.status,'')<>'cancelled')
-      ORDER BY o.created_at LIMIT ?`).bind(t - AFTER, t - MAX_AGE, max).all()).results || [];
+      ORDER BY o.created_at LIMIT ?`).bind(t - after, t - MAX_AGE, max).all()).results || [];
+  if (dry) return { dry: true, names: rows.map((o) => o.order_name) };
   let sent = 0, failed = 0;
   for (const o of rows) {
     /* mark first, so a slow send never goes out twice */
@@ -33,7 +35,7 @@ export async function ocReminders(env, { max = 20, t = now() } = {}) {
     const r = await fireTrigger(env, 'order_confirm_reminder', { template: FINAL, to: o.phone, vars: { name: (o.first_name || 'there').split(' ')[0], order: o.order_name, total: String(Math.round(Number(o.total_paise || 0) / 100)) }, orderId: o.order_id, orderName: o.order_name }).catch((e) => ({ error: e.message }));
     if (r.ok || r.deferred) sent++; else if (!r.skipped) failed++;
   }
-  return { sent, failed, due: rows.length };
+  return { sent, failed, due: rows.length, names: rows.map((o) => o.order_name) };
 }
 
 /**

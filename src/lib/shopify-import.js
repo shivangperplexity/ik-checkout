@@ -93,6 +93,8 @@ async function notifyOnce(env, o, { partial, paidNow }) {
   if ((o.tags || []).some((t) => String(t).startsWith('reopened-from'))) return; /* re-created orders: the customer already got their messages */
   const sent = await env.DB.prepare("SELECT 1 FROM messages WHERE order_name=? AND direction='out' AND trigger IN ('cod_placed','cod_confirm','order_confirm','prepaid_paid','partial_paid') LIMIT 1").bind(o.name).first().catch(() => null);
   if (sent) return;
+  /* our own checkout's order check is on its way (one minute after the order, lib/oc-later.js) */
+  if (await env.DB.prepare('SELECT 1 AS x FROM orders WHERE order_name=? AND oc_later IS NOT NULL LIMIT 1').bind(o.name).first().catch(() => null)) return;
   const a = o.shippingAddress || {};
   const phone = cleanPhone(String(a.phone || o.phone || '')) || '';
   if (!phone) return;
