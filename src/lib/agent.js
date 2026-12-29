@@ -61,6 +61,11 @@ export async function handleAgent(req, env) {
     const { withSettings } = await import('./settings.js'); const { ocReminders } = await import('./oc-reminder.js');
     try { return json({ ok: true, ...(await ocReminders(await withSettings(env), { after: Math.max(30, Number(args.min_age) || 60) * 60, dry: !!args.dry })) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
   }
+  /* the out-for-delivery message once more today, for parcels still out: act=ofd_again {dry} (lib/ofd-again.js) */
+  if (a === 'ofd_again') {
+    if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
+    try { return json({ ok: true, ...(await (await import('./ofd-again.js')).ofdAgain(env, { dry: !!args.dry })) }); } catch (e) { return json({ ok: false, error: String(e.message || e).slice(0, 200) }, 200); }
+  }
   if (a === 'hooks_status' || a === 'hooks_move') {
     if (!adminAllowed) return json({ ok: false, error: 'unauthorized' }, 401);
     const h = await import('./hook-move.js');
