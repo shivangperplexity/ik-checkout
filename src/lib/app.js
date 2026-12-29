@@ -452,8 +452,8 @@ async function afterCod(env, req, row, order) {
     /* Build 095: Meta gets a COD order only once it is a commitment (code at checkout, or an advance paid). Without the
        code (OTP switched off) it waits for the WhatsApp Confirm: heldCodSweep in lib/meta.js sends it then. */
     row.otp || row.advance || env.SETTINGS?.meta?.confirm_only === false ? purchaseEvent(env, row, order.name, ip, ua) : null,
-    /* the order check with Confirm / Edit Address / Cancel (lib/wa-oc.js); the older message until Meta approves it */
-    import('./wa-oc.js').then((m) => m.fireOrderConfirm(env, row.otp ? 'cod_placed' : 'cod_confirm', { to: row.buyer.phone, vars: { name: row.buyer.firstName, order: order.name, total: rupees(row.total), edd: row.edd || '4-7 days', address: [row.buyer.address1, row.buyer.address2, row.buyer.city, row.buyer.state, row.buyer.pincode].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + row.buyer.phone }, orderId: order.legacyResourceId, orderName: order.name })),
+    /* the order check with Confirm / Edit Address / Cancel (lib/wa-oc.js), one minute after the order (lib/oc-later.js) */
+    import('./oc-later.js').then((m) => m.confirmLater(env, row.otp ? 'cod_placed' : 'cod_confirm', { to: row.buyer.phone, vars: { name: row.buyer.firstName, order: order.name, total: rupees(row.total), edd: row.edd || '4-7 days', address: [row.buyer.address1, row.buyer.address2, row.buyer.city, row.buyer.state, row.buyer.pincode].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 200), phone: '+91 ' + row.buyer.phone }, orderId: order.legacyResourceId, orderName: order.name })),
     markSessionOrdered(env, row.sid, order.name),
   ]);
   results.forEach((r, i) => r.status === 'rejected' && console.error(['capi', 'whatsapp', 'session'][i], r.reason));
@@ -771,6 +771,8 @@ export async function handle(req, env0, ctx) {
     /* every minute: the spaced abandoned-cart nudge queue (lib/nudge-queue.js), one send per run */
     if (path === '/api/cron-q') {
       if (!env.CRON_SECRET || req.headers.get('Authorization') !== `Bearer ${env.CRON_SECRET}`) return json({ error: 'unauthorized' }, 401);
+      /* order checks whose one-minute timer was lost in a restart (lib/oc-later.js) */
+      try { const { withSettings } = await import('./settings.js'); const { heldSweep } = await import('./oc-later.js'); const h = await heldSweep(await withSettings(env)); if (h.sent) console.log('oc held', JSON.stringify(h)); } catch (e) { console.error('oc held', e.message); }
       const Q = await import('./nudge-queue.js');
       /* promo blast lane (lib/promo-blast.js) runs alongside, on its own ~5 min clock.
          10 Dec 2026 (owner): queue everyone once, as soon as this is live; sends wait for template approval. */
