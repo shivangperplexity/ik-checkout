@@ -18,7 +18,7 @@ import { hmacSha256hex, safeEqual } from './util.js';
 
 const now = () => Math.floor(Date.now() / 1000);
 export const STORE = 'https://www.inkkulture.in';
-export const APP = (env) => String(env.WORKER_URL || 'https://ik-checkout.vercel.app').replace(/\/$/, '');
+export const APP = (env) => String(env.WORKER_URL || 'https://app.inkkulture.in').replace(/\/$/, '');
 export const DEFAULTS = { on: true, follower_off: 5000, cash: 6000, credit: 12000, min_payout: 50000 };
 export const cfg = (env) => ({ ...DEFAULTS, ...(env.SETTINGS?.creators || {}) });
 const cleanPhone = (p) => { const d = String(p || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, ''); return /^[6-9]\d{9}$/.test(d) ? d : ''; };
@@ -105,7 +105,7 @@ export async function approve(env, id, { code = '' } = {}) {
 /** Our WhatsApp number for wa.me links (the one migrated to, else the main one). */
 export const waNumber = (env) => { const d = String(env.SETTINGS?.wa?.number || '').replace(/\D/g, ''); return d.length === 10 ? '91' + d : d || '917559353503'; };
 const firstName = (c) => String(c.name || '').split(/\s+/)[0] || 'there';
-export const approvedText = (c, base = 'https://ik-checkout.vercel.app') =>
+export const approvedText = (c, base = 'https://app.inkkulture.in') =>
   `Hi ${firstName(c)}, your Ink Kulture creator application has been approved 🖤\n\nYour creator code: *${c.code}*\n\nLog in with this WhatsApp number to get your link, see clicks, orders and earnings:\n${base}/creator`;
 
 /** A plain message is only delivered inside the 24h window after their last message to us, on the number they wrote to. */
@@ -137,7 +137,7 @@ export async function creatorInbound(env, phone, text) {
   }
   if (!about) return false;
   if (c.status === 'pending') { await sendText(env, '91' + phone, `Hi ${firstName(c)}, we got your Ink Kulture creator application 🖤 We check every page by hand, usually within 1-2 days. You will get your approval and creator code right here on WhatsApp.`); return true; }
-  if (c.status === 'approved') { await sendText(env, '91' + phone, `Hi ${firstName(c)}, you are an approved Ink Kulture creator. Your code is *${c.code}*. Log in here to see your link and earnings: https://ik-checkout.vercel.app/creator`); return true; }
+  if (c.status === 'approved') { await sendText(env, '91' + phone, `Hi ${firstName(c)}, you are an approved Ink Kulture creator. Your code is *${c.code}*. Log in here to see your link and earnings: https://app.inkkulture.in/creator`); return true; }
   return false;
 }
 export async function reject(env, id, note = '') {
