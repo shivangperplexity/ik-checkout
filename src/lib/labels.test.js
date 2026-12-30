@@ -40,9 +40,20 @@ async function logoSwaps(bufs, opts) {
 }
 
 test('the Shiprocket brand logo (top right) is covered and replaced; a picture elsewhere is left alone', async () => {
-  assert.deepEqual(await logoSwaps([await fakeLabel(173, 346)]), [[173, 346, 102, 65]]);
+  /* the box is on the finished 4 x 6 page, so it carries the 3 mm margin and the 0.94 scale with it */
+  assert.deepEqual(await logoSwaps([await fakeLabel(173, 346)]), [[171, 338, 96, 61]]);
   assert.deepEqual(await logoSwaps([await fakeLabel(10, 20)]), []);            // bottom-left: not the logo spot
   assert.deepEqual(await logoSwaps([await fakeLabel(173, 346)], { keepLogo: true }), []);
+});
+
+/* A wide, short picture in the same top-right corner is a barcode, not the logo. Shiprocket's templates draw
+   the AWB barcode there, and a template that draws it as a photo rather than 1-bit would have it painted
+   over: the label would then go out with no AWB barcode on it. */
+test('a wide barcode in the logo corner is left alone', async () => {
+  const d = await PDFLib.PDFDocument.create(), p = d.addPage([288, 432]);
+  p.drawImage(await d.embedPng(PNG), { x: 150, y: 330, width: 112.5, height: 37.5 });   // 3:1, like a barcode
+  p.drawText('Ship To', { x: 10, y: 410, size: 10 });
+  assert.deepEqual(await logoSwaps([await d.save()]), []);
 });
 
 const rows = [
