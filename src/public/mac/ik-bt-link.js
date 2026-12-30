@@ -66,6 +66,16 @@ function openBT(hint) {
   lg('ERR could not connect to the printer (' + codes.join(' ') + '): is it switched on and near the Mac?');
   return false;
 }
+/* 30 Dec 2026: labels came out cut off, sometimes without the AWB barcode, and never the same way twice,
+   while every job still reported success. The cause is here. writeSyncLength only means "the bytes went to
+   the Bluetooth stack"; it never means the printer took them. A 6 x 4 inch label at 203 dpi is about 124 KB
+   and the print head needs roughly three seconds for it, but RFCOMM hands the whole thing over in about one.
+   The printer's receive buffer is a few KB, so it overruns and drops a run of bytes in the middle of the
+   BITMAP: from there on the image is short or misaligned, which is the cut-off label and the missing barcode.
+   Nothing reports it, because every write returned 0.
+   So the data is paced to PACE bytes a second, a little under what the head prints at SPEED 2-3, and the
+   sender is never allowed to get more than AHEAD seconds in front of that. */
+var PACE = 38000, AHEAD = 0.05;
 /* send a whole file; if the connection drops, reconnect once and send the label again */
 function sendFile(hint, path) {
   var data = $.NSData.dataWithContentsOfFile(path);
@@ -80,8 +90,14 @@ function sendFile(hint, path) {
       var w = BT.ch.writeSyncLength(part.bytes, len);
       if (w !== 0) { err = w; break; }
       off += len;
+      var ahead = off / PACE - (Date.now() - t0) / 1000;
+      if (ahead > AHEAD) nap(ahead > 0.25 ? 0.25 : ahead);
     }
-    if (!err) return 'OK sent ' + total + ' bytes in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's';
+    if (!err) {
+      /* let the head catch up before the next label starts pushing into the same buffer */
+      nap(0.5);
+      return 'OK sent ' + total + ' bytes in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's';
+    }
     lg('connection dropped at ' + off + ' of ' + total + ' bytes (code ' + err + '), reconnecting');
     closeBT(); nap(1.5);
   }

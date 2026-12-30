@@ -73,10 +73,15 @@
       var sz = page.getSize(), W = sz.width, H = sz.height, best = null;
       drawnImages(P, ctx, parts.join('\n'), page.node.Resources(), [1, 0, 0, 1, 0, 0], 0, []).forEach(function (im) {
         var b = im.box, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-        var photo = !im.mask && (im.bpc == null || im.bpc > 1);              // barcodes are 1-bit: never these
+        var photo = !im.mask && (im.bpc == null || im.bpc > 1);              // barcodes are usually 1-bit
         var spot = cx > W * 0.5 && cy > H * 0.6;                             // top-right, beside "Ship To"
         var size = b.w * b.h > W * H * 0.015 && b.w < W * 0.7 && b.h < H * 0.4;
-        if (photo && spot && size && (!best || b.w * b.h > best.w * best.h)) best = b;
+        /* A barcode is wide and short (about 3:1); the account logo is near square (about 1.6:1). Bit depth
+           alone is not enough to tell them apart: on the Shiprocket templates the AWB barcode sits in the
+           same top-right area and passes every other test, so a template that draws it at more than 1 bit
+           would have it painted over and the label would come out with no AWB barcode. */
+        var shape = b.h > 0 && b.w / b.h < 2.2;
+        if (photo && spot && size && shape && (!best || b.w * b.h > best.w * best.h)) best = b;
       });
       return best;
     } catch (e) { return null; }
