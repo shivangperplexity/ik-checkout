@@ -182,7 +182,7 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, pct INT NOT NULL, status TEXT NOT NULL DEFAULT 'active', batch TEXT, idem TEXT, phone TEXT, sid TEXT, held_at BIGINT, used_at BIGINT, order_name TEXT, created_at BIGINT)`,
   `CREATE TABLE IF NOT EXISTS coupon_uses (idem TEXT PRIMARY KEY, code TEXT, phone TEXT, created_at BIGINT)`,
   `INSERT INTO coupons (code, pct, batch, created_at) SELECT 'INK25' || upper(translate(substr(md5(gen_random_uuid()::text || g), 1, 6), '01', 'xy')), 25, '2027-01', extract(epoch FROM now())::bigint
-     FROM generate_series(1, 10) g WHERE NOT EXISTS (SELECT 1 FROM coupons WHERE batch='2027-01') ON CONFLICT DO NOTHING`,
+     FROM generate_series(1, 10) g WHERE NOT EXISTS (SELECT 1 FROM coupons WHERE batch='2027-01') ON CONFLICT DO NOTHING RETURNING code`,
   `CREATE TABLE IF NOT EXISTS credits (id SERIAL PRIMARY KEY, phone TEXT, amount_paise BIGINT, left_paise BIGINT, reason TEXT, ref_idem TEXT, created_at BIGINT, expires_at BIGINT)`,
   `CREATE INDEX IF NOT EXISTS credits_phone ON credits (phone)`,
   /* when the customer was told on WhatsApp about this credit (lib/referral.js creditSweep) */
@@ -287,7 +287,10 @@ export function makeDb(env) {
     ready ||= (async () => {
       const fp = schemaFingerprint();
       try { const r = await sql.query('SELECT v FROM schema_meta WHERE k = $1', ['main']); if (r[0]?.v === fp) return; } catch { /* first run: table missing */ }
-      for (const s of SCHEMA) await sql.query(s);
+      for (const s of SCHEMA) {
+        const r = await sql.query(s);
+        if (r?.length && s.startsWith('INSERT INTO coupons ')) console.log('coupons made:', r.map((x) => x.code).join(' '));   /* once, in our own server log, so the owner can be given the list */
+      }
       await sql.query('CREATE TABLE IF NOT EXISTS schema_meta (k TEXT PRIMARY KEY, v TEXT, at BIGINT)');
       await sql.query('INSERT INTO schema_meta (k, v, at) VALUES ($1, $2, $3) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, at = EXCLUDED.at', ['main', fp, Math.floor(Date.now() / 1000)]);
     })().catch((e) => { ready = null; throw e; });
