@@ -178,6 +178,11 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS creator_orders_creator ON creator_orders (creator_id)`,
   `CREATE TABLE IF NOT EXISTS creator_payouts (id SERIAL PRIMARY KEY, creator_id INT, amount BIGINT, upi TEXT, ref TEXT, created_at BIGINT)`,
   `CREATE TABLE IF NOT EXISTS creator_vouchers (code TEXT PRIMARY KEY, creator_id INT, amount BIGINT, status TEXT, idem TEXT, held_at BIGINT, used_at BIGINT, created_at BIGINT)`,
+  /* one-time % coupons (lib/coupons.js). The first batch is made here, at random, because the codes must not be in this public repo. */
+  `CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, pct INT NOT NULL, status TEXT NOT NULL DEFAULT 'active', batch TEXT, idem TEXT, phone TEXT, sid TEXT, held_at BIGINT, used_at BIGINT, order_name TEXT, created_at BIGINT)`,
+  `CREATE TABLE IF NOT EXISTS coupon_uses (idem TEXT PRIMARY KEY, code TEXT, phone TEXT, created_at BIGINT)`,
+  `INSERT INTO coupons (code, pct, batch, created_at) SELECT 'INK25' || upper(translate(substr(md5(gen_random_uuid()::text || g), 1, 6), '01', 'xy')), 25, '2027-01', extract(epoch FROM now())::bigint
+     FROM generate_series(1, 10) g WHERE NOT EXISTS (SELECT 1 FROM coupons WHERE batch='2027-01') ON CONFLICT DO NOTHING`,
   `CREATE TABLE IF NOT EXISTS credits (id SERIAL PRIMARY KEY, phone TEXT, amount_paise BIGINT, left_paise BIGINT, reason TEXT, ref_idem TEXT, created_at BIGINT, expires_at BIGINT)`,
   `CREATE INDEX IF NOT EXISTS credits_phone ON credits (phone)`,
   /* when the customer was told on WhatsApp about this credit (lib/referral.js creditSweep) */

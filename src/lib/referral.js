@@ -14,6 +14,8 @@
  *
  * Money is integer paise, like the rest of the checkout.
  */
+import { couponOffer, couponPrice, couponPaid } from './coupons.js';
+
 export const REF_OFF = 10000, REF_CREDIT = 10000, CREDIT_DAYS = 60, MONTHLY_CAP = 10;
 export const MIN_TOTAL = 100;          /* an order never goes below ₹1 */
 export const HOLD = 2 * 3600;          /* credit held for an unpaid online order this long */
@@ -62,7 +64,10 @@ async function hasOrdered(env, phone) {
  * The friend's discount for this code + number. { ok, amount, code, name, why }.
  * Without a phone (cart opened, number not typed yet) only the code is checked.
  */
-export async function friendOffer(env, code, phone = '') {
+export async function friendOffer(env, code, phone = '', sid = '') {
+  /* one-time % coupons (lib/coupons.js): any number, online payment only, instead of the usual online discount */
+  const cp = await couponOffer(env, code, { phone, sid });
+  if (cp) return cp;
   /* promo codes (Settings 'promos', e.g. VENOMOG): any number, any order, online payment only */
   const { promoOf } = await import('./settings.js');
   const pr = promoOf(env, code);
@@ -103,8 +108,9 @@ export function applyTo(total, { ref = 0, credit = 0 } = {}) {
 export async function quoteRef(env, q, attribution) {
   const code = normCode(attribution?.ref);
   if (!code || !q?.prepaid) return q;
-  const o = await friendOffer(env, code).catch(() => null);
-  if (!o?.ok) return q;
+  const o = await friendOffer(env, code, '', attribution?.sid).catch(() => null);
+  if (!o?.ok) return o?.kind === 'coupon' ? { ...q, ref_why: o.why } : q;
+  if (o.kind === 'coupon') { const p = couponPrice(q.prepaid, o.pct); return { ...q, prepaid: p, ref: { code: o.code, name: '', amount: p.ref, kind: 'coupon', pct: o.pct } }; }
   const a = applyTo(q.prepaid.total, { ref: o.amount });
   return { ...q, prepaid: { ...q.prepaid, ref: a.ref, total: a.total }, ref: { code: o.code, name: o.name, amount: a.ref, kind: o.kind } };
 }
@@ -167,6 +173,7 @@ export async function onCodPlaced(env, { idem, order_id }) {
   await env.DB.prepare("UPDATE credit_uses SET status='used', order_id=?, used_at=? WHERE idem=? AND status='held'").bind(String(order_id || ''), now(), idem).run().catch(() => {});
 }
 export async function onPaid(env, { idem, order_id, order_name }) {
+  await couponPaid(env, { idem, order_name }).catch((e) => console.error('coupon paid', e.message));
   await env.DB.prepare("UPDATE credit_uses SET status='used', order_id=?, used_at=? WHERE idem=? AND status='held'").bind(String(order_id || ''), now(), idem).run().catch(() => {});
   const r = await env.DB.prepare("UPDATE referrals SET status='placed', order_id=?, order_name=?, placed_at=? WHERE idem=? AND status='pending' RETURNING *").bind(String(order_id || ''), order_name || '', now(), idem).first().catch(() => null);
   if (r) await creditReferrer(env, r).catch((e) => console.error('referral credit', e.message));

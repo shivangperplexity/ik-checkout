@@ -12,6 +12,7 @@ import { sendText, verifySignature, parseReplies, parseStatuses, fireTrigger, lo
 import { withSettings, codOn, codMode } from './settings.js';
 import { handleLogin, handleRpc, handleLabel, handleTrack, markSessionOrdered, afterOrderRisk, runAutomations } from './admin.js';
 import { shippingEstimate } from './shipping.js';
+import { takeCoupon, couponPrice } from './coupons.js';
 import { quoteRef, friendOffer, creditBalance, forOrder, onPaid, onCodPlaced, normCode } from './referral.js';
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -290,10 +291,14 @@ async function placeOrder(req, env, ctx, b, idem, ip) {
   /* Refer and earn: the friend's ₹100 off (online payment only) and the buyer's own store credit (any payment, once
      the number is verified with the WhatsApp code: nobody can spend credit by typing someone else's number) */
   let refBits = null;
+  /* a one-time coupon (lib/coupons.js) takes the place of the 10% online discount; taken by someone else meanwhile = say so, never charge a different price silently */
+  const coupon = method === 'prepaid' && env.DB ? await takeCoupon(env, { code: a.ref, idem, phone: buyer.phone, sid: a.sid }) : null;
+  if (coupon && !coupon.ok) return json({ ok: false, coupon_off: true, error: `${coupon.why}. Your price without it is shown now.` }, 409);
+  if (coupon) Object.assign(price, couponPrice(price, coupon.pct), { refTitle: `Coupon ${coupon.code} ${coupon.pct}% off` });
   if ((method === 'prepaid' || (method === 'cod' && !partial)) && env.DB) {
     try {
-      refBits = await forOrder(env, { idem, phone: buyer.phone, total: price.total, attribution: a, allowRef: method === 'prepaid', allowCredit: verified });
-      if (refBits.ref || refBits.credit) { price.ref = refBits.ref; price.credit = refBits.credit; price.total = refBits.total; }
+      refBits = await forOrder(env, { idem, phone: buyer.phone, total: price.total, attribution: a, allowRef: method === 'prepaid' && !coupon, allowCredit: verified });
+      if (refBits.ref || refBits.credit) { if (!coupon) price.ref = refBits.ref; price.credit = refBits.credit; price.total = refBits.total; }
     } catch (e) { console.error('referral', e.message); refBits = null; }
   }
   const attributes = [
@@ -304,14 +309,15 @@ async function placeOrder(req, env, ctx, b, idem, ip) {
     ...(pp ? [{ key: 'Advance policy', value: 'Non-refundable if the buyer cancels or refuses the parcel (refunded if we cancel)' }] : []),
     ...(otpOk ? [{ key: 'COD verified', value: 'WhatsApp OTP at checkout' }] : []),
     ...(buyer.altPhone ? [{ key: ALT_PHONE_KEY, value: buyer.altPhone }] : []),
-    ...(price.ref ? [{ key: refBits.offer.kind === 'promo' ? 'Promo code' : refBits.offer.kind === 'creator' ? 'Creator code' : refBits.offer.kind === 'voucher' ? 'Creator voucher' : 'Referral code', value: `${refBits.offer.code} (₹${price.ref / 100} off)` }] : []),
+    ...(coupon ? [{ key: 'Coupon', value: `${coupon.code} (${coupon.pct}% off, ₹${price.ref / 100})` }] : []),
+    ...(price.ref && !coupon ? [{ key: refBits.offer.kind === 'promo' ? 'Promo code' : refBits.offer.kind === 'creator' ? 'Creator code' : refBits.offer.kind === 'voucher' ? 'Creator voucher' : 'Referral code', value: `${refBits.offer.code} (₹${price.ref / 100} off)` }] : []),
     ...(!price.ref && a.ref ? [{ key: 'Code', value: String(a.ref).slice(0, 20) }] : []),
     ...(price.credit ? [{ key: 'Store credit used', value: '₹' + price.credit / 100 }] : []),
     ...(buyer.edd ? [{ key: 'Promised delivery', value: buyer.edd }] : []),
     ...(a.sid ? [{ key: 'Session', value: String(a.sid).slice(0, 40) }] : []),
     ...['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'landing'].filter((k) => a[k]).map((k) => ({ key: k, value: String(a[k]).slice(0, 250) })),
   ];
-  const tags = ['ik-checkout', method, ...(partial ? ['partial-cod'] : otpOk ? ['cod-confirmed', 'cod-otp-verified'] : method === 'cod' ? ['cod-unconfirmed'] : []), ...(isCollab(a.landing) ? [COLLAB_TAG] : []), ...(cameFromAd(a) ? ['from-ad'] : []), ...(price.ref ? [refBits.offer.kind === 'creator' ? 'creator-code' : refBits.offer.kind === 'voucher' ? 'creator-voucher' : 'referral'] : []), ...(price.credit ? ['store-credit'] : [])];
+  const tags = ['ik-checkout', method, ...(partial ? ['partial-cod'] : otpOk ? ['cod-confirmed', 'cod-otp-verified'] : method === 'cod' ? ['cod-unconfirmed'] : []), ...(isCollab(a.landing) ? [COLLAB_TAG] : []), ...(cameFromAd(a) ? ['from-ad'] : []), ...(coupon ? ['coupon'] : []), ...(price.ref && !coupon ? [refBits.offer.kind === 'creator' ? 'creator-code' : refBits.offer.kind === 'voucher' ? 'creator-voucher' : 'referral'] : []), ...(price.credit ? ['store-credit'] : [])];
   /* creator program: every order through a creator's code (COD too) is followed to delivery (lib/creators.js) */
   if (a.ref && env.DB) { try { const { noteOrder } = await import('./creators.js'); await noteOrder(env, { idem, code: a.ref, phone: buyer.phone, method: partial ? 'partial' : method, total: price.total, discount: refBits?.offer?.kind === 'creator' ? price.ref || 0 : 0 }); } catch (e) { console.error('creator order', e.message); } }
   const draft = await createDraft(env, { lines, price, method, buyer, tags, attributes });
